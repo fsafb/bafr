@@ -2,134 +2,335 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0d0d0f">
 <title>Video Player</title>
 <style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body { background: #0d0d0f; color: #eee; }
   body {
     font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-    background: #111; color: #eee;
-    min-height: 100vh; display: flex; flex-direction: column; align-items: center;
-    padding: 24px 16px;
+    min-height: 100vh; min-height: 100dvh;
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
   }
-  .wrap { width: 100%; max-width: 900px; }
+  .wrap { width: 100%; max-width: 720px; margin: 0 auto; }
+
+  /* ---------- player ---------- */
+  .player { background: #000; position: relative; }
+  .stage {
+    position: relative; width: 100%; overflow: hidden; background: #000;
+    aspect-ratio: 16 / 9;
+  }
+  .stage.tall { aspect-ratio: auto; height: 72vh; height: 72svh; }
   video {
-    width: 100%; aspect-ratio: 16 / 9; background: #000;
-    border-radius: 10px; display: block;
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    object-fit: contain; background: #000;
   }
-  .bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-  button, label.btn {
-    background: #222; color: #eee; border: 1px solid #333;
-    padding: 9px 14px; border-radius: 8px; font-size: 14px; cursor: pointer;
+  .stage.fill video { object-fit: cover; }
+  .stage.rotate video {
+    inset: auto; top: 50%; left: 50%;
+    transform: translate(-50%, -50%) rotate(90deg);
   }
-  button:hover, label.btn:hover { background: #2c2c2c; }
-  button.on { background: #2b5cff; border-color: #2b5cff; color: #fff; }
+
+  .tap {
+    display: none; position: absolute; inset: 0; margin: auto; z-index: 3;
+    width: 180px; height: 56px; align-items: center; justify-content: center;
+    font-size: 17px; font-weight: 600; color: #fff; background: #2b5cff;
+    border: none; border-radius: 28px;
+  }
+  .hint {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    color: #555; font-size: 15px; text-align: center; padding: 20px; pointer-events: none;
+  }
+
+  /* ---------- controls ---------- */
+  .controls { padding: 10px 14px 12px; background: #0d0d0f; }
+  .seekrow { display: flex; align-items: center; gap: 10px; font-size: 12px; color: #999; font-variant-numeric: tabular-nums; }
+  input[type=range] {
+    -webkit-appearance: none; appearance: none; flex: 1; height: 28px; background: transparent;
+  }
+  input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: var(--track, #333); }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 18px; height: 18px; border-radius: 50%;
+    background: #fff; margin-top: -7px;
+  }
+  input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: #333; }
+  input[type=range]::-moz-range-progress { height: 4px; background: #2b5cff; }
+  input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border: none; border-radius: 50%; background: #fff; }
+
+  .btnrow { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; }
+  .icon {
+    width: 48px; height: 48px; border: none; background: none; color: #eee;
+    font-size: 22px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  }
+  .icon:active { background: #222; }
+  .icon.big { width: 60px; height: 60px; background: #fff; color: #000; font-size: 24px; }
+  .icon.on { color: #5b82ff; }
+  .icon svg { width: 24px; height: 24px; fill: currentColor; }
+
+  /* ---------- options ---------- */
+  .section { padding: 14px; }
+  .label { font-size: 12px; color: #888; margin-bottom: 8px; text-transform: uppercase; letter-spacing: .06em; }
+  .seg { display: flex; background: #1a1a1d; border-radius: 12px; padding: 4px; gap: 4px; }
+  .seg button {
+    flex: 1; height: 42px; border: none; border-radius: 9px; background: none;
+    color: #aaa; font-size: 15px; font-weight: 500;
+  }
+  .seg button.on { background: #2b5cff; color: #fff; }
+  .row2 { display: flex; gap: 10px; }
+  .pill {
+    flex: 1; height: 48px; border-radius: 12px; border: 1px solid #2a2a2e; background: #1a1a1d;
+    color: #eee; font-size: 15px; font-weight: 500; display: flex; align-items: center; justify-content: center;
+  }
+  .pill.on { background: #2b5cff; border-color: #2b5cff; color: #fff; }
   input[type=file] { display: none; }
-  .now { margin-top: 10px; font-size: 13px; color: #999; min-height: 1em; }
-  ul { list-style: none; margin-top: 14px; }
+
+  /* ---------- playlist ---------- */
+  ul { list-style: none; }
   li {
-    padding: 8px 12px; border-radius: 6px; cursor: pointer; font-size: 14px;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #bbb;
+    display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 12px;
+    border-radius: 12px; font-size: 15px; color: #ccc;
   }
-  li:hover { background: #1c1c1c; }
-  li.active { background: #1e2a4d; color: #fff; }
-  .empty { color: #666; font-size: 14px; margin-top: 14px; }
+  li:active { background: #1a1a1d; }
+  li.active { background: #1a2240; color: #fff; }
+  li .num { width: 22px; color: #666; font-size: 13px; text-align: right; flex-shrink: 0; }
+  li .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  li .x { width: 36px; height: 36px; border: none; background: none; color: #666; font-size: 18px; flex-shrink: 0; }
+  .empty { color: #666; font-size: 14px; padding: 4px 2px; }
+
+  /* ---------- "big screen" mode (works on iPhone, unlike native fullscreen) ---------- */
+  body.big { overflow: hidden; }
+  body.big .player {
+    position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column;
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  }
+  body.big .stage { flex: 1; height: auto; aspect-ratio: auto; }
+  body.big .controls { background: #000; }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <video id="video" controls playsinline></video>
 
-  <div class="bar">
-    <label class="btn" for="files">Add videos</label>
-    <input type="file" id="files" accept="video/*" multiple>
-    <button id="muteBtn">Mute</button>
-    <button id="autoBtn">Autoplay: On</button>
+  <div class="player">
+    <div class="stage" id="stage">
+      <video id="video" playsinline webkit-playsinline preload="metadata"></video>
+      <div class="hint" id="hint">Add videos below to start</div>
+      <button id="tapBtn" class="tap">▶ Tap to play</button>
+    </div>
+
+    <div class="controls">
+      <div class="seekrow">
+        <span id="cur">0:00</span>
+        <input type="range" id="seek" min="0" max="1000" value="0" step="1">
+        <span id="dur">0:00</span>
+      </div>
+      <div class="btnrow">
+        <button class="icon" id="muteBtn" aria-label="Mute"></button>
+        <button class="icon" id="prevBtn" aria-label="Previous">
+          <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zM9.5 12 18 6v12z"/></svg>
+        </button>
+        <button class="icon big" id="playBtn" aria-label="Play"></button>
+        <button class="icon" id="nextBtn" aria-label="Next">
+          <svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 6l8.5 6L6 18z"/></svg>
+        </button>
+        <button class="icon" id="bigBtn" aria-label="Big screen">
+          <svg viewBox="0 0 24 24"><path d="M4 4h6v2H6v4H4zm10 0h6v6h-2V6h-4zM4 14h2v4h4v2H4zm14 4v-4h2v6h-6v-2z"/></svg>
+        </button>
+      </div>
+    </div>
   </div>
 
-  <div class="now" id="now"></div>
-  <ul id="list"></ul>
-  <p class="empty" id="empty">No videos yet. Click "Add videos" to pick some.</p>
+  <div class="section">
+    <div class="label">Horizontal videos</div>
+    <div class="seg" id="modeSeg">
+      <button data-mode="normal">Normal</button>
+      <button data-mode="fill">Fill</button>
+      <button data-mode="rotate">Rotate</button>
+    </div>
+  </div>
+
+  <div class="section" style="padding-top:0">
+    <div class="row2">
+      <label class="pill" for="files">+ Add videos</label>
+      <input type="file" id="files" accept="video/*" multiple>
+      <button class="pill" id="autoBtn">Autoplay</button>
+    </div>
+  </div>
+
+  <div class="section" style="padding-top:0">
+    <ul id="list"></ul>
+    <p class="empty" id="empty">No videos yet.</p>
+  </div>
+
 </div>
 
 <script>
-  const video = document.getElementById('video');
-  const filesInput = document.getElementById('files');
-  const muteBtn = document.getElementById('muteBtn');
-  const autoBtn = document.getElementById('autoBtn');
-  const list = document.getElementById('list');
-  const now = document.getElementById('now');
-  const empty = document.getElementById('empty');
+  const $ = id => document.getElementById(id);
+  const video = $('video'), stage = $('stage'), hint = $('hint'), tapBtn = $('tapBtn');
+  const seek = $('seek'), cur = $('cur'), dur = $('dur');
+  const playBtn = $('playBtn'), muteBtn = $('muteBtn'), prevBtn = $('prevBtn'), nextBtn = $('nextBtn'), bigBtn = $('bigBtn');
+  const autoBtn = $('autoBtn'), filesInput = $('files'), list = $('list'), empty = $('empty'), modeSeg = $('modeSeg');
 
-  let playlist = [];
-  let current = -1;
-  let autoplay = true;
+  const ICON_PLAY  = '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
+  const ICON_PAUSE = '<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>';
+  const ICON_SOUND = '<svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>';
+  const ICON_MUTED = '<svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9zm13.1.1 1.4-1.4 2 2 2-2 1.4 1.4-2 2 2 2-1.4 1.4-2-2-2 2-1.4-1.4 2-2z"/></svg>';
 
-  function load(key, fallback) {
-    try { const v = localStorage.getItem(key); return v === null ? fallback : v === 'true'; }
-    catch (e) { return fallback; }
+  // ---------- saved settings ----------
+  function load(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } }
+  function save(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+
+  let playlist = [], current = -1;
+  let autoplay = load('autoplay', 'true') === 'true';
+  let mode = load('mode', 'rotate');
+  video.muted = load('muted', 'false') === 'true';
+
+  // ---------- layout / vertical modes ----------
+  function isHorizontal() { return video.videoWidth > 0 && video.videoWidth > video.videoHeight; }
+  function isVertical()   { return video.videoWidth > 0 && video.videoHeight > video.videoWidth; }
+
+  function layout() {
+    const horiz = isHorizontal();
+    const useMode = horiz ? mode : 'normal';
+    const big = document.body.classList.contains('big');
+
+    stage.classList.toggle('fill', useMode === 'fill');
+    stage.classList.toggle('rotate', useMode === 'rotate');
+    // tall box for vertical modes and for videos that are already vertical
+    stage.classList.toggle('tall', !big && (useMode !== 'normal' || isVertical()));
+
+    if (useMode === 'rotate') {
+      // swap width/height so the rotated video fills the box
+      video.style.width = stage.clientHeight + 'px';
+      video.style.height = stage.clientWidth + 'px';
+    } else {
+      video.style.width = ''; video.style.height = '';
+    }
+    [...modeSeg.children].forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
   }
-  function save(key, val) { try { localStorage.setItem(key, val); } catch (e) {} }
 
-  autoplay = load('autoplay', true);
-  video.muted = load('muted', false);
+  modeSeg.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    mode = b.dataset.mode; save('mode', mode); layout();
+  });
+  window.addEventListener('resize', layout);
+  window.addEventListener('orientationchange', () => setTimeout(layout, 300));
+  video.addEventListener('loadedmetadata', layout);
 
-  function refreshButtons() {
-    muteBtn.textContent = video.muted ? 'Unmute' : 'Mute';
-    muteBtn.classList.toggle('on', video.muted);
-    autoBtn.textContent = 'Autoplay: ' + (autoplay ? 'On' : 'Off');
-    autoBtn.classList.toggle('on', autoplay);
+  bigBtn.onclick = () => { document.body.classList.toggle('big'); bigBtn.classList.toggle('on'); requestAnimationFrame(layout); };
+
+  // ---------- playback ----------
+  function tryPlay() {
+    tapBtn.style.display = 'none';
+    const p = video.play();
+    if (p && p.catch) p.catch(() => { tapBtn.style.display = 'flex'; });
   }
+
+  function play(i, start) {
+    if (i < 0 || i >= playlist.length) return;
+    current = i;
+    video.pause();
+    video.src = playlist[i].url;
+    video.load();
+    hint.style.display = 'none';
+    render();
+    video.addEventListener('loadedmetadata', function once() {
+      video.removeEventListener('loadedmetadata', once);
+      try { video.currentTime = 0; } catch (e) {}
+      if (start) tryPlay();
+    });
+    if (start) tryPlay();
+  }
+
+  tapBtn.onclick = () => { try { video.currentTime = 0; } catch (e) {} tryPlay(); };
+  playBtn.onclick = () => {
+    if (current < 0) { if (playlist.length) play(0, true); return; }
+    video.paused ? tryPlay() : video.pause();
+  };
+  stage.addEventListener('click', e => { if (e.target === video && current >= 0) playBtn.onclick(); });
+  prevBtn.onclick = () => {
+    if (video.currentTime > 3 || current <= 0) { video.currentTime = 0; return; }
+    play(current - 1, true);
+  };
+  nextBtn.onclick = () => { if (current < playlist.length - 1) play(current + 1, true); };
+  muteBtn.onclick = () => { video.muted = !video.muted; };
+  autoBtn.onclick = () => { autoplay = !autoplay; save('autoplay', autoplay); refresh(); };
+
+  video.addEventListener('ended', () => {
+    if (autoplay && current < playlist.length - 1) play(current + 1, true);
+  });
+  video.addEventListener('volumechange', () => { save('muted', video.muted); refresh(); });
+  video.addEventListener('play', refresh);
+  video.addEventListener('pause', refresh);
+
+  // ---------- seek bar ----------
+  let seeking = false;
+  const fmt = s => { s = Math.max(0, Math.floor(s || 0)); const m = Math.floor(s / 60); return m + ':' + String(s % 60).padStart(2, '0'); };
+  function paintSeek() {
+    const pct = seek.value / 10;
+    seek.style.setProperty('--track', `linear-gradient(to right, #2b5cff ${pct}%, #333 ${pct}%)`);
+  }
+  video.addEventListener('timeupdate', () => {
+    if (seeking || !video.duration) return;
+    seek.value = (video.currentTime / video.duration) * 1000;
+    cur.textContent = fmt(video.currentTime); paintSeek();
+  });
+  video.addEventListener('durationchange', () => { dur.textContent = fmt(video.duration); });
+  seek.addEventListener('input', () => {
+    seeking = true;
+    if (video.duration) { cur.textContent = fmt(seek.value / 1000 * video.duration); }
+    paintSeek();
+  });
+  seek.addEventListener('change', () => {
+    if (video.duration) video.currentTime = seek.value / 1000 * video.duration;
+    seeking = false;
+  });
+
+  // ---------- playlist ----------
+  filesInput.addEventListener('change', () => {
+    const wasEmpty = playlist.length === 0;
+    for (const f of filesInput.files) playlist.push({ name: f.name, url: URL.createObjectURL(f) });
+    filesInput.value = '';
+    if (wasEmpty && playlist.length) play(0, autoplay); else render();
+  });
 
   function render() {
     list.innerHTML = '';
     playlist.forEach((item, i) => {
       const li = document.createElement('li');
-      li.textContent = (i + 1) + '. ' + item.name;
       if (i === current) li.classList.add('active');
-      li.onclick = () => play(i);
+      li.innerHTML = `<span class="num">${i === current ? '▶' : i + 1}</span><span class="name"></span><button class="x" aria-label="Remove">✕</button>`;
+      li.querySelector('.name').textContent = item.name;
+      li.onclick = e => {
+        if (e.target.classList.contains('x')) { removeAt(i); return; }
+        play(i, true);
+      };
       list.appendChild(li);
     });
     empty.style.display = playlist.length ? 'none' : 'block';
   }
 
-  function play(i) {
-    if (i < 0 || i >= playlist.length) return;
-    current = i;
-    video.src = playlist[i].url;
-    now.textContent = 'Now playing: ' + playlist[i].name;
-    video.play().catch(() => {});
+  function removeAt(i) {
+    URL.revokeObjectURL(playlist[i].url);
+    playlist.splice(i, 1);
+    if (i === current) {
+      video.pause(); video.removeAttribute('src'); video.load();
+      current = -1; hint.style.display = 'flex';
+      if (playlist.length) play(Math.min(i, playlist.length - 1), false);
+    } else if (i < current) current--;
     render();
   }
 
-  filesInput.addEventListener('change', () => {
-    const wasEmpty = playlist.length === 0;
-    for (const f of filesInput.files) {
-      playlist.push({ name: f.name, url: URL.createObjectURL(f) });
-    }
-    filesInput.value = '';
-    if (wasEmpty && playlist.length && autoplay) play(0);
-    else render();
-  });
+  function refresh() {
+    playBtn.innerHTML = video.paused ? ICON_PLAY : ICON_PAUSE;
+    muteBtn.innerHTML = video.muted ? ICON_MUTED : ICON_SOUND;
+    muteBtn.classList.toggle('on', video.muted);
+    autoBtn.textContent = 'Autoplay: ' + (autoplay ? 'On' : 'Off');
+    autoBtn.classList.toggle('on', autoplay);
+  }
 
-  video.addEventListener('ended', () => {
-    if (autoplay && current < playlist.length - 1) play(current + 1);
-  });
-
-  video.addEventListener('volumechange', () => {
-    save('muted', video.muted);
-    refreshButtons();
-  });
-
-  muteBtn.onclick = () => { video.muted = !video.muted; };
-  autoBtn.onclick = () => {
-    autoplay = !autoplay;
-    save('autoplay', autoplay);
-    refreshButtons();
-  };
-
-  refreshButtons();
-  render();
+  refresh(); render(); layout(); paintSeek();
 </script>
 </body>
 </html>
