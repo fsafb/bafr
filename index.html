@@ -22,15 +22,18 @@
     position: relative; width: 100%; overflow: hidden; background: #000;
     aspect-ratio: 16 / 9;
   }
-  .stage.tall { aspect-ratio: auto; height: 72vh; height: 72svh; }
-  video {
-    position: absolute; inset: 0; width: 100%; height: 100%;
-    object-fit: contain; background: #000;
-  }
+  .rot { position: absolute; inset: 0; }
+  video { display: block; width: 100%; height: 100%; object-fit: contain; background: #000; }
   .stage.fill video { object-fit: cover; }
-  .stage.rotate video {
-    inset: auto; top: 50%; left: 50%;
-    transform: translate(-50%, -50%) rotate(90deg);
+  .stage.rotate { overflow: visible; }
+  .stage.rotate .rot { right: auto; bottom: auto; transform: rotate(90deg); }
+  .stage.rotate video { object-fit: fill; }
+
+  .sound {
+    display: none; position: absolute; left: 12px; bottom: 12px; z-index: 3;
+    height: 40px; padding: 0 16px; align-items: center; gap: 6px;
+    border: none; border-radius: 20px; background: rgba(0,0,0,.7); color: #fff;
+    font-size: 14px; font-weight: 600;
   }
 
   .tap {
@@ -105,7 +108,7 @@
     position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column;
     padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
   }
-  body.big .stage { flex: 1; height: auto; aspect-ratio: auto; }
+  body.big .stage { flex: 1; height: auto !important; aspect-ratio: auto; }
   body.big .controls { background: #000; }
 </style>
 </head>
@@ -114,12 +117,15 @@
 
   <div class="player">
     <div class="stage" id="stage">
-      <video id="video" playsinline webkit-playsinline preload="metadata"></video>
+      <div class="rot" id="rot">
+        <video id="video" playsinline webkit-playsinline preload="auto"></video>
+      </div>
       <div class="hint" id="hint">Add videos below to start</div>
       <button id="tapBtn" class="tap">▶ Tap to play</button>
+      <button id="soundBtn" class="sound">🔇 Tap for sound</button>
     </div>
 
-    <div class="controls">
+    <div class="controls" id="controls">
       <div class="seekrow">
         <span id="cur">0:00</span>
         <input type="range" id="seek" min="0" max="1000" value="0" step="1">
@@ -167,7 +173,8 @@
 
 <script>
   const $ = id => document.getElementById(id);
-  const video = $('video'), stage = $('stage'), hint = $('hint'), tapBtn = $('tapBtn');
+  const video = $('video'), stage = $('stage'), rot = $('rot'), hint = $('hint'), tapBtn = $('tapBtn');
+  const soundBtn = $('soundBtn'), controls = $('controls');
   const seek = $('seek'), cur = $('cur'), dur = $('dur');
   const playBtn = $('playBtn'), muteBtn = $('muteBtn'), prevBtn = $('prevBtn'), nextBtn = $('nextBtn'), bigBtn = $('bigBtn');
   const autoBtn = $('autoBtn'), filesInput = $('files'), list = $('list'), empty = $('empty'), modeSeg = $('modeSeg');
@@ -187,25 +194,41 @@
   video.muted = load('muted', 'false') === 'true';
 
   // ---------- layout / vertical modes ----------
-  function isHorizontal() { return video.videoWidth > 0 && video.videoWidth > video.videoHeight; }
-  function isVertical()   { return video.videoWidth > 0 && video.videoHeight > video.videoWidth; }
-
   function layout() {
-    const horiz = isHorizontal();
+    const W = video.videoWidth, H = video.videoHeight;
+    const horiz = W > 0 && W > H;
+    const vert  = W > 0 && H > W;
     const useMode = horiz ? mode : 'normal';
     const big = document.body.classList.contains('big');
 
     stage.classList.toggle('fill', useMode === 'fill');
     stage.classList.toggle('rotate', useMode === 'rotate');
-    // tall box for vertical modes and for videos that are already vertical
-    stage.classList.toggle('tall', !big && (useMode !== 'normal' || isVertical()));
 
-    if (useMode === 'rotate') {
-      // swap width/height so the rotated video fills the box
-      video.style.width = stage.clientHeight + 'px';
-      video.style.height = stage.clientWidth + 'px';
+    // Height of the video box (outside big-screen mode).
+    // Never taller than the screen minus the controls, so video + buttons fit together.
+    if (big || (useMode === 'normal' && !vert)) {
+      stage.style.height = '';
     } else {
-      video.style.width = ''; video.style.height = '';
+      const sw = stage.clientWidth;
+      let ideal;
+      if (useMode === 'rotate') ideal = sw * W / H;      // rotated clip at full width
+      else if (useMode === 'fill') ideal = sw * 16 / 9;  // 9:16 vertical frame
+      else ideal = sw * H / W;                           // already-vertical clip
+      const avail = window.innerHeight - controls.offsetHeight;
+      stage.style.height = Math.round(Math.max(200, Math.min(ideal, avail))) + 'px';
+    }
+
+    // Rotate: size the box to the clip's exact shape, so the whole picture is always visible.
+    if (useMode === 'rotate') {
+      const sw = stage.clientWidth, sh = stage.clientHeight;
+      const scale = Math.min(sw / H, sh / W);   // after turning, width<->height swap
+      const w = W * scale, h = H * scale;
+      rot.style.width = w + 'px';
+      rot.style.height = h + 'px';
+      rot.style.left = (sw - w) / 2 + 'px';
+      rot.style.top = (sh - h) / 2 + 'px';
+    } else {
+      rot.removeAttribute('style');
     }
     [...modeSeg.children].forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
   }
@@ -215,35 +238,56 @@
     mode = b.dataset.mode; save('mode', mode); layout();
   });
   window.addEventListener('resize', layout);
+  if (window.visualViewport) visualViewport.addEventListener('resize', layout);
   window.addEventListener('orientationchange', () => setTimeout(layout, 300));
   video.addEventListener('loadedmetadata', layout);
 
-  bigBtn.onclick = () => { document.body.classList.toggle('big'); bigBtn.classList.toggle('on'); requestAnimationFrame(layout); };
+  bigBtn.onclick = () => { document.body.classList.toggle('big'); bigBtn.classList.toggle('on'); layout(); requestAnimationFrame(layout); };
 
   // ---------- playback ----------
+  // iPhone only lets a video start by itself if it's muted (or you just tapped).
+  // So: try with sound; if iOS says no, start it muted and show "Tap for sound".
+  let autoMuted = false;
+
+  function showSoundBtn(on) { soundBtn.style.display = on ? 'flex' : 'none'; }
+
   function tryPlay() {
     tapBtn.style.display = 'none';
     const p = video.play();
-    if (p && p.catch) p.catch(() => { tapBtn.style.display = 'flex'; });
+    if (!p || !p.catch) return;
+    p.catch(err => {
+      if (err && err.name === 'AbortError') return;      // replaced by another video, not a real failure
+      if (!video.muted) {
+        autoMuted = true;
+        video.muted = true;
+        video.play().then(() => showSoundBtn(true)).catch(e2 => {
+          if (e2 && e2.name === 'AbortError') return;
+          video.muted = false; autoMuted = false;          // still blocked (e.g. Low Power Mode)
+          tapBtn.style.display = 'flex';
+        });
+      } else {
+        tapBtn.style.display = 'flex';
+      }
+    });
   }
 
   function play(i, start) {
     if (i < 0 || i >= playlist.length) return;
     current = i;
-    video.pause();
-    video.src = playlist[i].url;
-    video.load();
+    tapBtn.style.display = 'none';
+    video.src = playlist[i].url;          // a new source always starts at 0:00
     hint.style.display = 'none';
+    seek.value = 0; cur.textContent = '0:00'; paintSeek();
     render();
-    video.addEventListener('loadedmetadata', function once() {
-      video.removeEventListener('loadedmetadata', once);
-      try { video.currentTime = 0; } catch (e) {}
-      if (start) tryPlay();
-    });
     if (start) tryPlay();
   }
 
-  tapBtn.onclick = () => { try { video.currentTime = 0; } catch (e) {} tryPlay(); };
+  video.addEventListener('loadedmetadata', () => {
+    if (video.currentTime > 0) { try { video.currentTime = 0; } catch (e) {} }
+  });
+
+  tapBtn.onclick = () => { tryPlay(); };
+  soundBtn.onclick = () => { autoMuted = false; video.muted = false; showSoundBtn(false); save('muted', false); };
   playBtn.onclick = () => {
     if (current < 0) { if (playlist.length) play(0, true); return; }
     video.paused ? tryPlay() : video.pause();
@@ -254,13 +298,13 @@
     play(current - 1, true);
   };
   nextBtn.onclick = () => { if (current < playlist.length - 1) play(current + 1, true); };
-  muteBtn.onclick = () => { video.muted = !video.muted; };
+  muteBtn.onclick = () => { autoMuted = false; showSoundBtn(false); video.muted = !video.muted; };
   autoBtn.onclick = () => { autoplay = !autoplay; save('autoplay', autoplay); refresh(); };
 
   video.addEventListener('ended', () => {
     if (autoplay && current < playlist.length - 1) play(current + 1, true);
   });
-  video.addEventListener('volumechange', () => { save('muted', video.muted); refresh(); });
+  video.addEventListener('volumechange', () => { if (!autoMuted) save('muted', video.muted); refresh(); });
   video.addEventListener('play', refresh);
   video.addEventListener('pause', refresh);
 
@@ -315,7 +359,7 @@
     URL.revokeObjectURL(playlist[i].url);
     playlist.splice(i, 1);
     if (i === current) {
-      video.pause(); video.removeAttribute('src'); video.load();
+      video.pause(); video.removeAttribute('src'); video.load(); layout();
       current = -1; hint.style.display = 'flex';
       if (playlist.length) play(Math.min(i, playlist.length - 1), false);
     } else if (i < current) current--;
