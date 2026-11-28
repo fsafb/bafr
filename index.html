@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Video Player</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    background: #111; color: #eee;
+    min-height: 100vh; display: flex; flex-direction: column; align-items: center;
+    padding: 24px 16px;
+  }
+  .wrap { width: 100%; max-width: 900px; }
+  video {
+    width: 100%; aspect-ratio: 16 / 9; background: #000;
+    border-radius: 10px; display: block;
+  }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  button, label.btn {
+    background: #222; color: #eee; border: 1px solid #333;
+    padding: 9px 14px; border-radius: 8px; font-size: 14px; cursor: pointer;
+  }
+  button:hover, label.btn:hover { background: #2c2c2c; }
+  button.on { background: #2b5cff; border-color: #2b5cff; color: #fff; }
+  input[type=file] { display: none; }
+  .now { margin-top: 10px; font-size: 13px; color: #999; min-height: 1em; }
+  ul { list-style: none; margin-top: 14px; }
+  li {
+    padding: 8px 12px; border-radius: 6px; cursor: pointer; font-size: 14px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #bbb;
+  }
+  li:hover { background: #1c1c1c; }
+  li.active { background: #1e2a4d; color: #fff; }
+  .empty { color: #666; font-size: 14px; margin-top: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <video id="video" controls playsinline></video>
+
+  <div class="bar">
+    <label class="btn" for="files">Add videos</label>
+    <input type="file" id="files" accept="video/*" multiple>
+    <button id="muteBtn">Mute</button>
+    <button id="autoBtn">Autoplay: On</button>
+  </div>
+
+  <div class="now" id="now"></div>
+  <ul id="list"></ul>
+  <p class="empty" id="empty">No videos yet. Click "Add videos" to pick some.</p>
+</div>
+
+<script>
+  const video = document.getElementById('video');
+  const filesInput = document.getElementById('files');
+  const muteBtn = document.getElementById('muteBtn');
+  const autoBtn = document.getElementById('autoBtn');
+  const list = document.getElementById('list');
+  const now = document.getElementById('now');
+  const empty = document.getElementById('empty');
+
+  let playlist = [];
+  let current = -1;
+  let autoplay = true;
+
+  function load(key, fallback) {
+    try { const v = localStorage.getItem(key); return v === null ? fallback : v === 'true'; }
+    catch (e) { return fallback; }
+  }
+  function save(key, val) { try { localStorage.setItem(key, val); } catch (e) {} }
+
+  autoplay = load('autoplay', true);
+  video.muted = load('muted', false);
+
+  function refreshButtons() {
+    muteBtn.textContent = video.muted ? 'Unmute' : 'Mute';
+    muteBtn.classList.toggle('on', video.muted);
+    autoBtn.textContent = 'Autoplay: ' + (autoplay ? 'On' : 'Off');
+    autoBtn.classList.toggle('on', autoplay);
+  }
+
+  function render() {
+    list.innerHTML = '';
+    playlist.forEach((item, i) => {
+      const li = document.createElement('li');
+      li.textContent = (i + 1) + '. ' + item.name;
+      if (i === current) li.classList.add('active');
+      li.onclick = () => play(i);
+      list.appendChild(li);
+    });
+    empty.style.display = playlist.length ? 'none' : 'block';
+  }
+
+  function play(i) {
+    if (i < 0 || i >= playlist.length) return;
+    current = i;
+    video.src = playlist[i].url;
+    now.textContent = 'Now playing: ' + playlist[i].name;
+    video.play().catch(() => {});
+    render();
+  }
+
+  filesInput.addEventListener('change', () => {
+    const wasEmpty = playlist.length === 0;
+    for (const f of filesInput.files) {
+      playlist.push({ name: f.name, url: URL.createObjectURL(f) });
+    }
+    filesInput.value = '';
+    if (wasEmpty && playlist.length && autoplay) play(0);
+    else render();
+  });
+
+  video.addEventListener('ended', () => {
+    if (autoplay && current < playlist.length - 1) play(current + 1);
+  });
+
+  video.addEventListener('volumechange', () => {
+    save('muted', video.muted);
+    refreshButtons();
+  });
+
+  muteBtn.onclick = () => { video.muted = !video.muted; };
+  autoBtn.onclick = () => {
+    autoplay = !autoplay;
+    save('autoplay', autoplay);
+    refreshButtons();
+  };
+
+  refreshButtons();
+  render();
+</script>
+</body>
+</html>
