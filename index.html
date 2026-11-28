@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#0d0d0f">
-<title>Video Player</title>
+<title>Video Player v5</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
   html, body { background: #0d0d0f; color: #eee; }
@@ -18,6 +18,11 @@
 
   /* ---------- player ---------- */
   .player { background: #000; position: relative; }
+  .rot video { display: none; }
+  .rot video.cur { display: block; }
+  .status { font-size: 12px; color: #777; padding: 2px 2px 0; min-height: 1.2em; }
+  .ver { text-align: center; font-size: 12px; color: #555; padding: 8px 0 18px; }
+  .ver b { color: #8aa4ff; font-weight: 600; }
   .stage {
     position: relative; width: 100%; overflow: hidden; background: #000;
     aspect-ratio: 16 / 9;
@@ -117,9 +122,7 @@
 
   <div class="player">
     <div class="stage" id="stage">
-      <div class="rot" id="rot">
-        <video id="video" playsinline webkit-playsinline preload="auto"></video>
-      </div>
+      <div class="rot" id="rot"></div>
       <div class="hint" id="hint">Add videos below to start</div>
       <button id="tapBtn" class="tap">▶ Tap to play</button>
       <button id="soundBtn" class="sound">🔇 Tap for sound</button>
@@ -131,6 +134,7 @@
         <input type="range" id="seek" min="0" max="1000" value="0" step="1">
         <span id="dur">0:00</span>
       </div>
+      <div class="status" id="status"></div>
       <div class="btnrow">
         <button class="icon" id="muteBtn" aria-label="Mute"></button>
         <button class="icon" id="prevBtn" aria-label="Previous">
@@ -169,13 +173,16 @@
     <p class="empty" id="empty">No videos yet.</p>
   </div>
 
+  <div class="ver">Video Player <b>v5</b></div>
+
 </div>
 
 <script>
+  const VERSION = 'v5';
   const $ = id => document.getElementById(id);
-  const video = $('video'), stage = $('stage'), rot = $('rot'), hint = $('hint'), tapBtn = $('tapBtn');
-  const soundBtn = $('soundBtn'), controls = $('controls');
-  const seek = $('seek'), cur = $('cur'), dur = $('dur');
+  const stage = $('stage'), rot = $('rot'), hint = $('hint'), tapBtn = $('tapBtn');
+  const soundBtn = $('soundBtn'), controls = $('controls'), statusEl = $('status');
+  const seek = $('seek'), curEl = $('cur'), dur = $('dur');
   const playBtn = $('playBtn'), muteBtn = $('muteBtn'), prevBtn = $('prevBtn'), nextBtn = $('nextBtn'), bigBtn = $('bigBtn');
   const autoBtn = $('autoBtn'), filesInput = $('files'), list = $('list'), empty = $('empty'), modeSeg = $('modeSeg');
 
@@ -188,14 +195,154 @@
   function load(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } }
   function save(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
 
-  let playlist = [], current = -1;
+  let items = [];          // { name, url, el }  - every clip gets its OWN <video> (iPhone fix)
+  let current = -1;
   let autoplay = load('autoplay', 'true') === 'true';
   let mode = load('mode', 'rotate');
-  video.muted = load('muted', 'false') === 'true';
+  let wantMuted = load('muted', 'false') === 'true';   // what you chose
+  let autoMuted = false;                               // iPhone forced mute
+
+  const vid = () => (current >= 0 && items[current]) ? items[current].el : null;
+  const status = t => { statusEl.textContent = t; };
+
+  // ---------- one <video> per clip ----------
+  function makeVideo(url) {
+    const el = document.createElement('video');
+    el.setAttribute('playsinline', '');
+    el.setAttribute('webkit-playsinline', '');
+    el.preload = 'metadata';
+    el.muted = wantMuted;
+    el.src = url;
+    el.addEventListener('loadedmetadata', () => { if (el === vid()) layout(); });
+    el.addEventListener('durationchange', () => { if (el === vid()) dur.textContent = fmt(el.duration); });
+    el.addEventListener('timeupdate', () => { if (el === vid()) onTime(); });
+    el.addEventListener('play', () => { el._ended = false; if (el === vid()) refresh(); });
+    el.addEventListener('pause', () => {
+      if (el !== vid()) return;
+      refresh();
+      // backup in case iPhone pauses at the end without sending "ended"
+      if (el.duration && el.currentTime >= el.duration - 0.3) onEnded(el);
+    });
+    el.addEventListener('ended', () => onEnded(el));
+    el.addEventListener('volumechange', () => { if (el === vid()) refresh(); });
+    el.addEventListener('click', () => gesture(togglePlay));
+    rot.appendChild(el);
+    return el;
+  }
+
+  // Runs inside a real tap. iPhone only "unlocks" a video for sound when play()
+  // is called during a tap, so we unlock every clip that isn't unlocked yet.
+  function gesture(fn) {
+    const v = vid();
+    const wasPlaying = v && !v.paused;
+    for (const it of items) {
+      const el = it.el;
+      if (el._unlocked) continue;
+      if (el === v && wasPlaying) {
+        const p = el.play();                 // already playing: this tap unlocks it
+        if (p && p.catch) p.catch(() => {});
+      } else {
+        const keepMuted = el.muted;
+        el.muted = false;
+        const p = el.play();
+        el.pause();
+        if (p && p.catch) p.catch(() => {});
+        el.muted = keepMuted;
+      }
+      el._unlocked = true;
+    }
+    if (wasPlaying && v.paused) v.play().catch(() => {});
+    fn();
+  }
+
+  // ---------- playing ----------
+  function show(i) {
+    if (i < 0 || i >= items.length) return;
+    const old = vid();
+    if (old && old !== items[i].el) { old.pause(); old.classList.remove('cur'); }
+    current = i;
+    const el = items[i].el;
+    el.classList.add('cur');
+    el.preload = 'auto';
+    if (items[i + 1]) items[i + 1].el.preload = 'auto';   // get the next one ready
+    el.muted = wantMuted || autoMuted;
+    try { el.currentTime = 0; } catch (e) {}
+    el._ended = false;
+    hint.style.display = 'none';
+    tapBtn.style.display = 'none';
+    seek.value = 0; curEl.textContent = '0:00'; dur.textContent = fmt(el.duration); paintSeek();
+    layout(); render(); refresh();
+  }
+
+  function start() {
+    const el = vid(); if (!el) return;
+    tapBtn.style.display = 'none';
+    const p = el.play();
+    if (!p || !p.then) return;
+    p.then(() => {
+      status(el.muted ? (autoMuted ? 'Playing muted (iPhone rule) – tap for sound' : 'Playing (muted)') : 'Playing with sound');
+    }).catch(err => {
+      if (err && err.name === 'AbortError') return;
+      if (!el.muted) {
+        autoMuted = true; el.muted = true; showSoundBtn(true);
+        el.play().then(() => status('iPhone blocked sound, playing muted – tap for sound'))
+          .catch(e2 => {
+            if (e2 && e2.name === 'AbortError') return;
+            el.muted = wantMuted; autoMuted = false; showSoundBtn(false);
+            tapBtn.style.display = 'flex';
+            status('iPhone blocked autoplay (' + (e2 && e2.name) + '). Low Power Mode on?');
+          });
+      } else {
+        tapBtn.style.display = 'flex';
+        status('iPhone blocked autoplay (' + (err && err.name) + '). Low Power Mode on?');
+      }
+      refresh();
+    });
+  }
+
+  function onEnded(el) {
+    if (el !== vid() || el._ended) return;
+    el._ended = true;
+    if (autoplay && current < items.length - 1) { show(current + 1); start(); }
+    else { status('Finished'); refresh(); }
+  }
+
+  function togglePlay() {
+    const el = vid();
+    if (!el) { if (items.length) { show(0); start(); } return; }
+    if (el.paused) { if (el.ended) { try { el.currentTime = 0; } catch (e) {} } start(); }
+    else el.pause();
+  }
+
+  function showSoundBtn(on) { soundBtn.style.display = on ? 'flex' : 'none'; }
+
+  tapBtn.onclick  = () => gesture(start);
+  playBtn.onclick = () => gesture(togglePlay);
+  prevBtn.onclick = () => gesture(() => {
+    const el = vid(); if (!el) return;
+    if (el.currentTime > 3 || current === 0) { el.currentTime = 0; return; }
+    show(current - 1); start();
+  });
+  nextBtn.onclick = () => gesture(() => { if (current < items.length - 1) { show(current + 1); start(); } });
+  soundBtn.onclick = () => gesture(() => {
+    autoMuted = false; wantMuted = false; save('muted', false);
+    const el = vid(); if (el) { el.muted = false; if (el.paused) start(); }
+    showSoundBtn(false); status('Playing with sound'); refresh();
+  });
+  muteBtn.onclick = () => gesture(() => {
+    const el = vid();
+    const nowMuted = el ? el.muted : wantMuted;
+    autoMuted = false; showSoundBtn(false);
+    wantMuted = !nowMuted; save('muted', wantMuted);
+    if (el) el.muted = wantMuted;
+    refresh();
+  });
+  autoBtn.onclick = () => { autoplay = !autoplay; save('autoplay', autoplay); refresh(); };
 
   // ---------- layout / vertical modes ----------
   function layout() {
-    const W = video.videoWidth, H = video.videoHeight;
+    const el = vid();
+    const W = el ? el.videoWidth : 0, H = el ? el.videoHeight : 0;
     const horiz = W > 0 && W > H;
     const vert  = W > 0 && H > W;
     const useMode = horiz ? mode : 'normal';
@@ -204,24 +351,21 @@
     stage.classList.toggle('fill', useMode === 'fill');
     stage.classList.toggle('rotate', useMode === 'rotate');
 
-    // Height of the video box (outside big-screen mode).
-    // Never taller than the screen minus the controls, so video + buttons fit together.
     if (big || (useMode === 'normal' && !vert)) {
       stage.style.height = '';
     } else {
       const sw = stage.clientWidth;
       let ideal;
-      if (useMode === 'rotate') ideal = sw * W / H;      // rotated clip at full width
-      else if (useMode === 'fill') ideal = sw * 16 / 9;  // 9:16 vertical frame
-      else ideal = sw * H / W;                           // already-vertical clip
+      if (useMode === 'rotate') ideal = sw * W / H;
+      else if (useMode === 'fill') ideal = sw * 16 / 9;
+      else ideal = sw * H / W;
       const avail = window.innerHeight - controls.offsetHeight;
       stage.style.height = Math.round(Math.max(200, Math.min(ideal, avail))) + 'px';
     }
 
-    // Rotate: size the box to the clip's exact shape, so the whole picture is always visible.
     if (useMode === 'rotate') {
       const sw = stage.clientWidth, sh = stage.clientHeight;
-      const scale = Math.min(sw / H, sh / W);   // after turning, width<->height swap
+      const scale = Math.min(sw / H, sh / W);
       const w = W * scale, h = H * scale;
       rot.style.width = w + 'px';
       rot.style.height = h + 'px';
@@ -240,73 +384,7 @@
   window.addEventListener('resize', layout);
   if (window.visualViewport) visualViewport.addEventListener('resize', layout);
   window.addEventListener('orientationchange', () => setTimeout(layout, 300));
-  video.addEventListener('loadedmetadata', layout);
-
   bigBtn.onclick = () => { document.body.classList.toggle('big'); bigBtn.classList.toggle('on'); layout(); requestAnimationFrame(layout); };
-
-  // ---------- playback ----------
-  // iPhone only lets a video start by itself if it's muted (or you just tapped).
-  // So: try with sound; if iOS says no, start it muted and show "Tap for sound".
-  let autoMuted = false;
-
-  function showSoundBtn(on) { soundBtn.style.display = on ? 'flex' : 'none'; }
-
-  function tryPlay() {
-    tapBtn.style.display = 'none';
-    const p = video.play();
-    if (!p || !p.catch) return;
-    p.catch(err => {
-      if (err && err.name === 'AbortError') return;      // replaced by another video, not a real failure
-      if (!video.muted) {
-        autoMuted = true;
-        video.muted = true;
-        video.play().then(() => showSoundBtn(true)).catch(e2 => {
-          if (e2 && e2.name === 'AbortError') return;
-          video.muted = false; autoMuted = false;          // still blocked (e.g. Low Power Mode)
-          tapBtn.style.display = 'flex';
-        });
-      } else {
-        tapBtn.style.display = 'flex';
-      }
-    });
-  }
-
-  function play(i, start) {
-    if (i < 0 || i >= playlist.length) return;
-    current = i;
-    tapBtn.style.display = 'none';
-    video.src = playlist[i].url;          // a new source always starts at 0:00
-    hint.style.display = 'none';
-    seek.value = 0; cur.textContent = '0:00'; paintSeek();
-    render();
-    if (start) tryPlay();
-  }
-
-  video.addEventListener('loadedmetadata', () => {
-    if (video.currentTime > 0) { try { video.currentTime = 0; } catch (e) {} }
-  });
-
-  tapBtn.onclick = () => { tryPlay(); };
-  soundBtn.onclick = () => { autoMuted = false; video.muted = false; showSoundBtn(false); save('muted', false); };
-  playBtn.onclick = () => {
-    if (current < 0) { if (playlist.length) play(0, true); return; }
-    video.paused ? tryPlay() : video.pause();
-  };
-  stage.addEventListener('click', e => { if (e.target === video && current >= 0) playBtn.onclick(); });
-  prevBtn.onclick = () => {
-    if (video.currentTime > 3 || current <= 0) { video.currentTime = 0; return; }
-    play(current - 1, true);
-  };
-  nextBtn.onclick = () => { if (current < playlist.length - 1) play(current + 1, true); };
-  muteBtn.onclick = () => { autoMuted = false; showSoundBtn(false); video.muted = !video.muted; };
-  autoBtn.onclick = () => { autoplay = !autoplay; save('autoplay', autoplay); refresh(); };
-
-  video.addEventListener('ended', () => {
-    if (autoplay && current < playlist.length - 1) play(current + 1, true);
-  });
-  video.addEventListener('volumechange', () => { if (!autoMuted) save('muted', video.muted); refresh(); });
-  video.addEventListener('play', refresh);
-  video.addEventListener('pause', refresh);
 
   // ---------- seek bar ----------
   let seeking = false;
@@ -315,65 +393,76 @@
     const pct = seek.value / 10;
     seek.style.setProperty('--track', `linear-gradient(to right, #2b5cff ${pct}%, #333 ${pct}%)`);
   }
-  video.addEventListener('timeupdate', () => {
-    if (seeking || !video.duration) return;
-    seek.value = (video.currentTime / video.duration) * 1000;
-    cur.textContent = fmt(video.currentTime); paintSeek();
-  });
-  video.addEventListener('durationchange', () => { dur.textContent = fmt(video.duration); });
+  function onTime() {
+    const el = vid();
+    if (seeking || !el || !el.duration) return;
+    seek.value = (el.currentTime / el.duration) * 1000;
+    curEl.textContent = fmt(el.currentTime); paintSeek();
+  }
   seek.addEventListener('input', () => {
     seeking = true;
-    if (video.duration) { cur.textContent = fmt(seek.value / 1000 * video.duration); }
+    const el = vid();
+    if (el && el.duration) curEl.textContent = fmt(seek.value / 1000 * el.duration);
     paintSeek();
   });
   seek.addEventListener('change', () => {
-    if (video.duration) video.currentTime = seek.value / 1000 * video.duration;
+    const el = vid();
+    if (el && el.duration) el.currentTime = seek.value / 1000 * el.duration;
     seeking = false;
   });
 
   // ---------- playlist ----------
   filesInput.addEventListener('change', () => {
-    const wasEmpty = playlist.length === 0;
-    for (const f of filesInput.files) playlist.push({ name: f.name, url: URL.createObjectURL(f) });
+    const wasEmpty = items.length === 0;
+    for (const f of filesInput.files) {
+      const url = URL.createObjectURL(f);
+      items.push({ name: f.name, url, el: makeVideo(url) });
+    }
     filesInput.value = '';
-    if (wasEmpty && playlist.length) play(0, autoplay); else render();
+    if (wasEmpty && items.length) { show(0); if (autoplay) start(); }
+    else render();
   });
 
   function render() {
     list.innerHTML = '';
-    playlist.forEach((item, i) => {
+    items.forEach((item, i) => {
       const li = document.createElement('li');
       if (i === current) li.classList.add('active');
       li.innerHTML = `<span class="num">${i === current ? '▶' : i + 1}</span><span class="name"></span><button class="x" aria-label="Remove">✕</button>`;
       li.querySelector('.name').textContent = item.name;
       li.onclick = e => {
         if (e.target.classList.contains('x')) { removeAt(i); return; }
-        play(i, true);
+        gesture(() => { show(i); start(); });
       };
       list.appendChild(li);
     });
-    empty.style.display = playlist.length ? 'none' : 'block';
+    empty.style.display = items.length ? 'none' : 'block';
   }
 
   function removeAt(i) {
-    URL.revokeObjectURL(playlist[i].url);
-    playlist.splice(i, 1);
+    const it = items[i];
+    it.el.pause(); it.el.removeAttribute('src'); it.el.load(); it.el.remove();
+    URL.revokeObjectURL(it.url);
+    items.splice(i, 1);
     if (i === current) {
-      video.pause(); video.removeAttribute('src'); video.load(); layout();
-      current = -1; hint.style.display = 'flex';
-      if (playlist.length) play(Math.min(i, playlist.length - 1), false);
+      current = -1;
+      if (items.length) show(Math.min(i, items.length - 1));
+      else { hint.style.display = 'flex'; showSoundBtn(false); tapBtn.style.display = 'none'; layout(); }
     } else if (i < current) current--;
-    render();
+    render(); refresh();
   }
 
   function refresh() {
-    playBtn.innerHTML = video.paused ? ICON_PLAY : ICON_PAUSE;
-    muteBtn.innerHTML = video.muted ? ICON_MUTED : ICON_SOUND;
-    muteBtn.classList.toggle('on', video.muted);
+    const el = vid();
+    playBtn.innerHTML = (!el || el.paused) ? ICON_PLAY : ICON_PAUSE;
+    const m = el ? el.muted : wantMuted;
+    muteBtn.innerHTML = m ? ICON_MUTED : ICON_SOUND;
+    muteBtn.classList.toggle('on', m);
     autoBtn.textContent = 'Autoplay: ' + (autoplay ? 'On' : 'Off');
     autoBtn.classList.toggle('on', autoplay);
   }
 
+  status('Version ' + VERSION + ' loaded');
   refresh(); render(); layout(); paintSeek();
 </script>
 </body>
