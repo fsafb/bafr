@@ -2,468 +2,364 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<!-- viewport-fit=cover lets the video run under the notch / home bar on iPhone -->
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="theme-color" content="#0d0d0f">
-<title>Video Player v5</title>
+<meta name="theme-color" content="#000000">
+<title>Rotate Player v7</title>
 <style>
+  /* =========================================================
+     BASE
+     ========================================================= */
   * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
-  html, body { background: #0d0d0f; color: #eee; }
-  body {
+  html, body {
+    height: 100%;
+    background: #000;
+    color: #fff;
     font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-    min-height: 100vh; min-height: 100dvh;
-    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+    overflow: hidden;              /* no scrolling: it should feel like a full-screen app */
   }
-  .wrap { width: 100%; max-width: 720px; margin: 0 auto; }
 
-  /* ---------- player ---------- */
-  .player { background: #000; position: relative; }
-  .rot video { display: none; }
-  .rot video.cur { display: block; }
-  .status { font-size: 12px; color: #777; padding: 2px 2px 0; min-height: 1.2em; }
-  .ver { text-align: center; font-size: 12px; color: #555; padding: 8px 0 18px; }
-  .ver b { color: #8aa4ff; font-weight: 600; }
+  /*
+    --app-w / --app-h are set by JavaScript to the REAL visible screen size
+    (window.innerWidth / innerHeight). On iPhone, 100vh is taller than the visible
+    area while Safari's toolbar is showing, which would push the video off-screen.
+    The 100vw / 100vh / 100dvh values are only fallbacks.
+  */
+  :root { --app-w: 100vw; --app-h: 100vh; --app-h: 100dvh; }
+
+  /* =========================================================
+     DESKTOP / DEFAULT: centered, max-width, normal orientation
+     ========================================================= */
   .stage {
-    position: relative; width: 100%; overflow: hidden; background: #000;
-    aspect-ratio: 16 / 9;
+    position: fixed; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    background: #000;
   }
-  .rot { position: absolute; inset: 0; }
-  video { display: block; width: 100%; height: 100%; object-fit: contain; background: #000; }
-  .stage.fill video { object-fit: cover; }
-  .stage.rotate { overflow: visible; }
-  .stage.rotate .rot { right: auto; bottom: auto; transform: rotate(90deg); }
-  .stage.rotate video { object-fit: fill; }
-
-  .sound {
-    display: none; position: absolute; left: 12px; bottom: 12px; z-index: 3;
-    height: 40px; padding: 0 16px; align-items: center; gap: 6px;
-    border: none; border-radius: 20px; background: rgba(0,0,0,.7); color: #fff;
-    font-size: 14px; font-weight: 600;
+  video {
+    display: block;
+    width: 100%;
+    max-width: 1100px;
+    max-height: 100%;
+    object-fit: contain;           /* desktop: show the whole frame */
+    background: #000;
   }
 
-  .tap {
-    display: none; position: absolute; inset: 0; margin: auto; z-index: 3;
-    width: 180px; height: 56px; align-items: center; justify-content: center;
-    font-size: 17px; font-weight: 600; color: #fff; background: #2b5cff;
-    border: none; border-radius: 28px;
-  }
-  .hint {
-    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-    color: #555; font-size: 15px; text-align: center; padding: 20px; pointer-events: none;
+  /* =========================================================
+     MOBILE, LANDSCAPE (phone turned sideways): just fill the screen
+     ========================================================= */
+  @media (pointer: coarse) and (orientation: landscape) {
+    video { max-width: none; width: var(--app-w); height: var(--app-h); object-fit: cover; }
   }
 
-  /* ---------- controls ---------- */
-  .controls { padding: 10px 14px 12px; background: #0d0d0f; }
-  .seekrow { display: flex; align-items: center; gap: 10px; font-size: 12px; color: #999; font-variant-numeric: tabular-nums; }
-  input[type=range] {
-    -webkit-appearance: none; appearance: none; flex: 1; height: 28px; background: transparent;
-  }
-  input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: var(--track, #333); }
-  input[type=range]::-webkit-slider-thumb {
-    -webkit-appearance: none; width: 18px; height: 18px; border-radius: 50%;
-    background: #fff; margin-top: -7px;
-  }
-  input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: #333; }
-  input[type=range]::-moz-range-progress { height: 4px; background: #2b5cff; }
-  input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border: none; border-radius: 50%; background: #fff; }
+  /* =========================================================
+     MOBILE, PORTRAIT + HORIZONTAL VIDEO  →  ROTATE 90°
+     The .rotate class is added by JS only when the video itself is landscape.
 
-  .btnrow { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; }
-  .icon {
-    width: 48px; height: 48px; border: none; background: none; color: #eee;
-    font-size: 22px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
-  }
-  .icon:active { background: #222; }
-  .icon.big { width: 60px; height: 60px; background: #fff; color: #000; font-size: 24px; }
-  .icon.on { color: #5b82ff; }
-  .icon svg { width: 24px; height: 24px; fill: currentColor; }
+     How it works:
+     1. Make the video as WIDE as the screen is TALL and as TALL as the screen is
+        WIDE (width: 100vh, height: 100vw). It's a landscape box sized for a
+        screen turned on its side.
+     2. Put its top-left corner at the screen's top-RIGHT corner (left: 100vw).
+     3. rotate(90deg) around that top-left corner (transform-origin: top left).
+        Rotating clockwise swings the box down and to the left, so it lands
+        exactly on the screen: x from 0 to 100vw, y from 0 to 100vh.
+     No translate or negative margin needed: left: 100vw does that job.
 
-  /* ---------- options ---------- */
-  .section { padding: 14px; }
-  .label { font-size: 12px; color: #888; margin-bottom: 8px; text-transform: uppercase; letter-spacing: .06em; }
-  .seg { display: flex; background: #1a1a1d; border-radius: 12px; padding: 4px; gap: 4px; }
-  .seg button {
-    flex: 1; height: 42px; border: none; border-radius: 9px; background: none;
-    color: #aaa; font-size: 15px; font-weight: 500;
+     Quality: CSS transforms only change how the existing frames are drawn.
+     The file is never re-encoded, so it keeps its full resolution.
+     ========================================================= */
+  @media (pointer: coarse) and (orientation: portrait) {
+    .stage.rotate video {
+      position: fixed;
+      top: 0;
+      left: var(--app-w);                 /* = 100vw  (start at the right edge)   */
+      width: var(--app-h);                /* = 100vh  (long side of the screen)   */
+      height: var(--app-w);               /* = 100vw  (short side of the screen)  */
+      max-width: none; max-height: none;
+      transform-origin: top left;
+      transform: rotate(90deg);
+      object-fit: cover;                  /* fill completely, no black bars       */
+    }
   }
-  .seg button.on { background: #2b5cff; color: #fff; }
-  .row2 { display: flex; gap: 10px; }
-  .pill {
-    flex: 1; height: 48px; border-radius: 12px; border: 1px solid #2a2a2e; background: #1a1a1d;
-    color: #eee; font-size: 15px; font-weight: 500; display: flex; align-items: center; justify-content: center;
-  }
-  .pill.on { background: #2b5cff; border-color: #2b5cff; color: #fff; }
-  input[type=file] { display: none; }
 
-  /* ---------- playlist ---------- */
-  ul { list-style: none; }
-  li {
-    display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 12px;
-    border-radius: 12px; font-size: 15px; color: #ccc;
+  /* =========================================================
+     UI: tap-to-play, mute toggle, file picker
+     ========================================================= */
+  .tap-to-play {
+    position: fixed; z-index: 5;
+    top: 50%; left: 50%; transform: translate(-50%, -50%);
+    display: none;                         /* only shown if autoplay fails */
+    align-items: center; gap: 10px;
+    padding: 16px 28px; border: none; border-radius: 40px;
+    background: rgba(255,255,255,.95); color: #000;
+    font-size: 18px; font-weight: 600;
+    box-shadow: 0 10px 40px rgba(0,0,0,.5);
   }
-  li:active { background: #1a1a1d; }
-  li.active { background: #1a2240; color: #fff; }
-  li .num { width: 22px; color: #666; font-size: 13px; text-align: right; flex-shrink: 0; }
-  li .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  li .x { width: 36px; height: 36px; border: none; background: none; color: #666; font-size: 18px; flex-shrink: 0; }
-  .empty { color: #666; font-size: 14px; padding: 4px 2px; }
+  .tap-to-play.show { display: flex; }
 
-  /* ---------- "big screen" mode (works on iPhone, unlike native fullscreen) ---------- */
-  body.big { overflow: hidden; }
-  body.big .player {
-    position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column;
-    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  .mute-btn {
+    position: fixed; z-index: 5;
+    right: calc(16px + env(safe-area-inset-right));
+    bottom: calc(16px + env(safe-area-inset-bottom));
+    width: 48px; height: 48px; border-radius: 50%; border: none;
+    background: rgba(0,0,0,.55); color: #fff;
+    display: flex; align-items: center; justify-content: center;
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
   }
-  body.big .stage { flex: 1; height: auto !important; aspect-ratio: auto; }
-  body.big .controls { background: #000; }
+  .mute-btn svg { width: 22px; height: 22px; fill: currentColor; }
+  /* fullscreen button sits just above the mute button */
+  .full-btn { bottom: calc(76px + env(safe-area-inset-bottom)); }
+
+  .pick {
+    position: fixed; z-index: 5;
+    left: calc(16px + env(safe-area-inset-left));
+    top: calc(16px + env(safe-area-inset-top));
+    height: 40px; padding: 0 16px; border-radius: 20px;
+    background: rgba(0,0,0,.55); color: #fff; font-size: 14px; font-weight: 500;
+    display: flex; align-items: center;
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    transition: opacity .4s;
+  }
+  .pick input { display: none; }
+  body.playing .pick { opacity: .35; }    /* fade out of the way while playing */
+
+  .ver {
+    position: fixed; z-index: 5;
+    left: calc(16px + env(safe-area-inset-left));
+    bottom: calc(16px + env(safe-area-inset-bottom));
+    font-size: 11px; color: rgba(255,255,255,.4);
+  }
+  .empty {
+    position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    color: #666; font-size: 15px; pointer-events: none; text-align: center; padding: 24px;
+  }
 </style>
 </head>
 <body>
-<div class="wrap">
 
-  <div class="player">
-    <div class="stage" id="stage">
-      <div class="rot" id="rot"></div>
-      <div class="hint" id="hint">Add videos below to start</div>
-      <button id="tapBtn" class="tap">▶ Tap to play</button>
-      <button id="soundBtn" class="sound">🔇 Tap for sound</button>
-    </div>
-
-    <div class="controls" id="controls">
-      <div class="seekrow">
-        <span id="cur">0:00</span>
-        <input type="range" id="seek" min="0" max="1000" value="0" step="1">
-        <span id="dur">0:00</span>
-      </div>
-      <div class="status" id="status"></div>
-      <div class="btnrow">
-        <button class="icon" id="muteBtn" aria-label="Mute"></button>
-        <button class="icon" id="prevBtn" aria-label="Previous">
-          <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zM9.5 12 18 6v12z"/></svg>
-        </button>
-        <button class="icon big" id="playBtn" aria-label="Play"></button>
-        <button class="icon" id="nextBtn" aria-label="Next">
-          <svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 6l8.5 6L6 18z"/></svg>
-        </button>
-        <button class="icon" id="bigBtn" aria-label="Big screen">
-          <svg viewBox="0 0 24 24"><path d="M4 4h6v2H6v4H4zm10 0h6v6h-2V6h-4zM4 14h2v4h4v2H4zm14 4v-4h2v6h-6v-2z"/></svg>
-        </button>
-      </div>
-    </div>
-  </div>
-
-  <div class="section">
-    <div class="label">Horizontal videos</div>
-    <div class="seg" id="modeSeg">
-      <button data-mode="normal">Normal</button>
-      <button data-mode="fill">Fill</button>
-      <button data-mode="rotate">Rotate</button>
-    </div>
-  </div>
-
-  <div class="section" style="padding-top:0">
-    <div class="row2">
-      <label class="pill" for="files">+ Add videos</label>
-      <input type="file" id="files" accept="video/*" multiple>
-      <button class="pill" id="autoBtn">Autoplay</button>
-    </div>
-  </div>
-
-  <div class="section" style="padding-top:0">
-    <ul id="list"></ul>
-    <p class="empty" id="empty">No videos yet.</p>
-  </div>
-
-  <div class="ver">Video Player <b>v5</b></div>
-
+<div class="stage" id="stage">
+  <!--
+    iOS autoplay checklist (every one of these matters):
+    - autoplay      : ask the browser to start on its own
+    - muted         : iOS ONLY autoplays muted video (attribute must be in the HTML)
+    - playsinline   : play inside the page; without it iPhone forces its own fullscreen player
+    - loop          : repeat forever
+    - preload=auto  : start buffering immediately
+  -->
+  <video id="video" autoplay muted playsinline webkit-playsinline loop preload="auto"></video>
 </div>
 
+<div class="empty" id="empty">Tap "Choose video" to pick an MP4</div>
+
+<button class="tap-to-play" id="tapToPlay">
+  <svg width="20" height="20" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+  Tap to Play
+</button>
+
+<button class="mute-btn" id="muteBtn" aria-label="Unmute"></button>
+<button class="mute-btn full-btn" id="fullBtn" aria-label="Fullscreen"></button>
+
+<label class="pick">
+  Choose video
+  <input type="file" id="fileInput" accept="video/mp4,video/*">
+</label>
+
+<div class="ver">v7</div>
+
 <script>
-  const VERSION = 'v5';
-  const $ = id => document.getElementById(id);
-  const stage = $('stage'), rot = $('rot'), hint = $('hint'), tapBtn = $('tapBtn');
-  const soundBtn = $('soundBtn'), controls = $('controls'), statusEl = $('status');
-  const seek = $('seek'), curEl = $('cur'), dur = $('dur');
-  const playBtn = $('playBtn'), muteBtn = $('muteBtn'), prevBtn = $('prevBtn'), nextBtn = $('nextBtn'), bigBtn = $('bigBtn');
-  const autoBtn = $('autoBtn'), filesInput = $('files'), list = $('list'), empty = $('empty'), modeSeg = $('modeSeg');
+  // =========================================================
+  // SETTINGS
+  // Put an MP4 next to this file (e.g. "video.mp4" in your GitHub repo)
+  // and it plays automatically on load. Leave '' to only use the file picker.
+  // =========================================================
+  const VIDEO_URL = 'video.mp4';
 
-  const ICON_PLAY  = '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
-  const ICON_PAUSE = '<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>';
-  const ICON_SOUND = '<svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>';
+  const video     = document.getElementById('video');
+  const stage     = document.getElementById('stage');
+  const tapToPlay = document.getElementById('tapToPlay');
+  const muteBtn   = document.getElementById('muteBtn');
+  const fileInput = document.getElementById('fileInput');
+  const empty     = document.getElementById('empty');
+
   const ICON_MUTED = '<svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9zm13.1.1 1.4-1.4 2 2 2-2 1.4 1.4-2 2 2 2-1.4 1.4-2-2-2 2-1.4-1.4 2-2z"/></svg>';
+  const ICON_SOUND = '<svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>';
 
-  // ---------- saved settings ----------
-  function load(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } }
-  function save(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
-
-  let items = [];          // { name, url, el }  - every clip gets its OWN <video> (iPhone fix)
-  let current = -1;
-  let autoplay = load('autoplay', 'true') === 'true';
-  let mode = load('mode', 'rotate');
-  let wantMuted = load('muted', 'false') === 'true';   // what you chose
-  let autoMuted = false;                               // iPhone forced mute
-
-  const vid = () => (current >= 0 && items[current]) ? items[current].el : null;
-  const status = t => { statusEl.textContent = t; };
-
-  // ---------- one <video> per clip ----------
-  function makeVideo(url) {
-    const el = document.createElement('video');
-    el.setAttribute('playsinline', '');
-    el.setAttribute('webkit-playsinline', '');
-    el.preload = 'metadata';
-    el.muted = wantMuted;
-    el.src = url;
-    el.addEventListener('loadedmetadata', () => { if (el === vid()) layout(); });
-    el.addEventListener('durationchange', () => { if (el === vid()) dur.textContent = fmt(el.duration); });
-    el.addEventListener('timeupdate', () => { if (el === vid()) onTime(); });
-    el.addEventListener('play', () => { el._ended = false; if (el === vid()) refresh(); });
-    el.addEventListener('pause', () => {
-      if (el !== vid()) return;
-      refresh();
-      // backup in case iPhone pauses at the end without sending "ended"
-      if (el.duration && el.currentTime >= el.duration - 0.3) onEnded(el);
-    });
-    el.addEventListener('ended', () => onEnded(el));
-    el.addEventListener('volumechange', () => { if (el === vid()) refresh(); });
-    el.addEventListener('click', () => gesture(togglePlay));
-    rot.appendChild(el);
-    return el;
+  // ---------------------------------------------------------
+  // 1. FORCE MUTE (in JS too, Safari checks the property, not just the attribute)
+  // ---------------------------------------------------------
+  function forceMute() {
+    video.muted = true;
+    video.defaultMuted = true;            // what Safari falls back to on reload/src change
+    video.setAttribute('muted', '');
+    video.volume = 0;                     // note: iOS ignores volume (hardware buttons only);
+                                          // `muted` is what actually silences it there
   }
+  forceMute();
 
-  // Runs inside a real tap. iPhone only "unlocks" a video for sound when play()
-  // is called during a tap, so we unlock every clip that isn't unlocked yet.
-  function gesture(fn) {
-    const v = vid();
-    const wasPlaying = v && !v.paused;
-    for (const it of items) {
-      const el = it.el;
-      if (el._unlocked) continue;
-      if (el === v && wasPlaying) {
-        const p = el.play();                 // already playing: this tap unlocks it
-        if (p && p.catch) p.catch(() => {});
-      } else {
-        const keepMuted = el.muted;
-        el.muted = false;
-        const p = el.play();
-        el.pause();
-        if (p && p.catch) p.catch(() => {});
-        el.muted = keepMuted;
-      }
-      el._unlocked = true;
+  // ---------------------------------------------------------
+  // 2. REAL SCREEN SIZE → CSS variables (fixes iPhone's 100vh toolbar problem)
+  // ---------------------------------------------------------
+  function setScreenSize() {
+    document.documentElement.style.setProperty('--app-w', window.innerWidth + 'px');
+    document.documentElement.style.setProperty('--app-h', window.innerHeight + 'px');
+  }
+  setScreenSize();
+  window.addEventListener('resize', setScreenSize);
+  window.addEventListener('orientationchange', () => setTimeout(setScreenSize, 300));
+  if (window.visualViewport) visualViewport.addEventListener('resize', setScreenSize);
+
+  // ---------------------------------------------------------
+  // 3. ROTATE only if the video itself is horizontal
+  //    (the CSS media query then decides: portrait phone → rotate)
+  // ---------------------------------------------------------
+  video.addEventListener('loadedmetadata', () => {
+    const horizontal = video.videoWidth > video.videoHeight;
+    stage.classList.toggle('rotate', horizontal);
+    empty.style.display = 'none';
+  });
+
+  // ---------------------------------------------------------
+  // 4. AUTOPLAY with Promise handling + "Tap to Play" fallback
+  //    Low Power Mode (and some settings) reject play() with NotAllowedError
+  //    even for muted video. A real tap always works, so we show the button.
+  // ---------------------------------------------------------
+  function tryAutoplay() {
+    forceMute();
+    const p = video.play();
+    if (p !== undefined) {
+      p.then(() => {
+        tapToPlay.classList.remove('show');
+      }).catch(err => {
+        if (err && err.name === 'AbortError') return;   // source changed mid-load, not a real failure
+        console.warn('Autoplay blocked:', err && err.name);
+        tapToPlay.classList.add('show');
+      });
     }
-    if (wasPlaying && v.paused) v.play().catch(() => {});
-    fn();
   }
 
-  // ---------- playing ----------
-  function show(i) {
-    if (i < 0 || i >= items.length) return;
-    const old = vid();
-    if (old && old !== items[i].el) { old.pause(); old.classList.remove('cur'); }
-    current = i;
-    const el = items[i].el;
-    el.classList.add('cur');
-    el.preload = 'auto';
-    if (items[i + 1]) items[i + 1].el.preload = 'auto';   // get the next one ready
-    el.muted = wantMuted || autoMuted;
-    try { el.currentTime = 0; } catch (e) {}
-    el._ended = false;
-    hint.style.display = 'none';
-    tapBtn.style.display = 'none';
-    seek.value = 0; curEl.textContent = '0:00'; dur.textContent = fmt(el.duration); paintSeek();
-    layout(); render(); refresh();
-  }
-
-  function start() {
-    const el = vid(); if (!el) return;
-    tapBtn.style.display = 'none';
-    const p = el.play();
-    if (!p || !p.then) return;
-    p.then(() => {
-      status(el.muted ? (autoMuted ? 'Playing muted (iPhone rule) – tap for sound' : 'Playing (muted)') : 'Playing with sound');
-    }).catch(err => {
-      if (err && err.name === 'AbortError') return;
-      if (!el.muted) {
-        autoMuted = true; el.muted = true; showSoundBtn(true);
-        el.play().then(() => status('iPhone blocked sound, playing muted – tap for sound'))
-          .catch(e2 => {
-            if (e2 && e2.name === 'AbortError') return;
-            el.muted = wantMuted; autoMuted = false; showSoundBtn(false);
-            tapBtn.style.display = 'flex';
-            status('iPhone blocked autoplay (' + (e2 && e2.name) + '). Low Power Mode on?');
-          });
-      } else {
-        tapBtn.style.display = 'flex';
-        status('iPhone blocked autoplay (' + (err && err.name) + '). Low Power Mode on?');
-      }
-      refresh();
-    });
-  }
-
-  function onEnded(el) {
-    if (el !== vid() || el._ended) return;
-    el._ended = true;
-    if (autoplay && current < items.length - 1) { show(current + 1); start(); }
-    else { status('Finished'); refresh(); }
-  }
-
-  function togglePlay() {
-    const el = vid();
-    if (!el) { if (items.length) { show(0); start(); } return; }
-    if (el.paused) { if (el.ended) { try { el.currentTime = 0; } catch (e) {} } start(); }
-    else el.pause();
-  }
-
-  function showSoundBtn(on) { soundBtn.style.display = on ? 'flex' : 'none'; }
-
-  tapBtn.onclick  = () => gesture(start);
-  playBtn.onclick = () => gesture(togglePlay);
-  prevBtn.onclick = () => gesture(() => {
-    const el = vid(); if (!el) return;
-    if (el.currentTime > 3 || current === 0) { el.currentTime = 0; return; }
-    show(current - 1); start();
+  // Tap to Play: runs inside a real tap, so iOS allows it (even in Low Power Mode)
+  tapToPlay.addEventListener('click', () => {
+    tapToPlay.classList.remove('show');
+    video.play().catch(() => tapToPlay.classList.add('show'));
   });
-  nextBtn.onclick = () => gesture(() => { if (current < items.length - 1) { show(current + 1); start(); } });
-  soundBtn.onclick = () => gesture(() => {
-    autoMuted = false; wantMuted = false; save('muted', false);
-    const el = vid(); if (el) { el.muted = false; if (el.paused) start(); }
-    showSoundBtn(false); status('Playing with sound'); refresh();
+
+  // Also catch the case where iOS silently pauses the video (e.g. Low Power Mode
+  // after returning to the tab) – offer the button again.
+  video.addEventListener('pause', () => {
+    document.body.classList.remove('playing');
+    if (!document.hidden && video.src) tapToPlay.classList.add('show');
   });
-  muteBtn.onclick = () => gesture(() => {
-    const el = vid();
-    const nowMuted = el ? el.muted : wantMuted;
-    autoMuted = false; showSoundBtn(false);
-    wantMuted = !nowMuted; save('muted', wantMuted);
-    if (el) el.muted = wantMuted;
-    refresh();
+  video.addEventListener('playing', () => {
+    document.body.classList.add('playing');
+    tapToPlay.classList.remove('show');
   });
-  autoBtn.onclick = () => { autoplay = !autoplay; save('autoplay', autoplay); refresh(); };
 
-  // ---------- layout / vertical modes ----------
-  function layout() {
-    const el = vid();
-    const W = el ? el.videoWidth : 0, H = el ? el.videoHeight : 0;
-    const horiz = W > 0 && W > H;
-    const vert  = W > 0 && H > W;
-    const useMode = horiz ? mode : 'normal';
-    const big = document.body.classList.contains('big');
+  // Coming back to the tab: try to resume
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && video.src && video.paused) tryAutoplay();
+  });
 
-    stage.classList.toggle('fill', useMode === 'fill');
-    stage.classList.toggle('rotate', useMode === 'rotate');
-
-    if (big || (useMode === 'normal' && !vert)) {
-      stage.style.height = '';
+  // ---------------------------------------------------------
+  // 5. MUTE / UNMUTE toggle (only ever changed by a tap = user gesture)
+  // ---------------------------------------------------------
+  function updateMuteIcon() {
+    muteBtn.innerHTML = video.muted ? ICON_MUTED : ICON_SOUND;
+    muteBtn.setAttribute('aria-label', video.muted ? 'Unmute' : 'Mute');
+  }
+  muteBtn.addEventListener('click', () => {
+    if (video.muted) {
+      video.muted = false;
+      video.volume = 1;
+      if (video.paused) video.play().catch(() => {});   // this tap also counts for play
     } else {
-      const sw = stage.clientWidth;
-      let ideal;
-      if (useMode === 'rotate') ideal = sw * W / H;
-      else if (useMode === 'fill') ideal = sw * 16 / 9;
-      else ideal = sw * H / W;
-      const avail = window.innerHeight - controls.offsetHeight;
-      stage.style.height = Math.round(Math.max(200, Math.min(ideal, avail))) + 'px';
+      forceMute();
     }
+    updateMuteIcon();
+  });
+  video.addEventListener('volumechange', updateMuteIcon);
+  updateMuteIcon();
 
-    if (useMode === 'rotate') {
-      const sw = stage.clientWidth, sh = stage.clientHeight;
-      const scale = Math.min(sw / H, sh / W);
-      const w = W * scale, h = H * scale;
-      rot.style.width = w + 'px';
-      rot.style.height = h + 'px';
-      rot.style.left = (sw - w) / 2 + 'px';
-      rot.style.top = (sh - h) / 2 + 'px';
+  // ---------------------------------------------------------
+  // 5b. FULLSCREEN
+  //   - iPad / Android / desktop: the whole PAGE goes fullscreen, so rotation keeps working.
+  //   - iPhone (every iPhone browser, incl. Aloha, uses Safari's engine): pages can't go
+  //     fullscreen there, only the video can, in Apple's own player. Turn the phone
+  //     sideways in that player. Our rotate trick can't run inside it.
+  // ---------------------------------------------------------
+  const fullBtn = document.getElementById('fullBtn');
+  const ICON_FULL = '<svg viewBox="0 0 24 24"><path d="M4 4h6v2H6v4H4zm10 0h6v6h-2V6h-4zM4 14h2v4h4v2H4zm14 4v-4h2v6h-6v-2z"/></svg>';
+  const ICON_EXIT = '<svg viewBox="0 0 24 24"><path d="M8 4h2v6H4V8h4zm6 0h2v4h4v2h-6zM4 14h6v6H8v-4H4zm10 0h6v2h-4v4h-2z"/></svg>';
+  const root = document.documentElement;
+  const pageFullscreenSupported = !!(root.requestFullscreen || root.webkitRequestFullscreen);
+  const isPageFull = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+
+  function updateFullIcon() { fullBtn.innerHTML = isPageFull() ? ICON_EXIT : ICON_FULL; }
+
+  fullBtn.addEventListener('click', () => {
+    if (isPageFull()) {
+      (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      return;
+    }
+    if (pageFullscreenSupported) {
+      const req = root.requestFullscreen || root.webkitRequestFullscreen;
+      const p = req.call(root);
+      if (p && p.catch) p.catch(() => iphoneFullscreen());
     } else {
-      rot.removeAttribute('style');
+      iphoneFullscreen();
     }
-    [...modeSeg.children].forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
-  }
-
-  modeSeg.addEventListener('click', e => {
-    const b = e.target.closest('button'); if (!b) return;
-    mode = b.dataset.mode; save('mode', mode); layout();
-  });
-  window.addEventListener('resize', layout);
-  if (window.visualViewport) visualViewport.addEventListener('resize', layout);
-  window.addEventListener('orientationchange', () => setTimeout(layout, 300));
-  bigBtn.onclick = () => { document.body.classList.toggle('big'); bigBtn.classList.toggle('on'); layout(); requestAnimationFrame(layout); };
-
-  // ---------- seek bar ----------
-  let seeking = false;
-  const fmt = s => { s = Math.max(0, Math.floor(s || 0)); const m = Math.floor(s / 60); return m + ':' + String(s % 60).padStart(2, '0'); };
-  function paintSeek() {
-    const pct = seek.value / 10;
-    seek.style.setProperty('--track', `linear-gradient(to right, #2b5cff ${pct}%, #333 ${pct}%)`);
-  }
-  function onTime() {
-    const el = vid();
-    if (seeking || !el || !el.duration) return;
-    seek.value = (el.currentTime / el.duration) * 1000;
-    curEl.textContent = fmt(el.currentTime); paintSeek();
-  }
-  seek.addEventListener('input', () => {
-    seeking = true;
-    const el = vid();
-    if (el && el.duration) curEl.textContent = fmt(seek.value / 1000 * el.duration);
-    paintSeek();
-  });
-  seek.addEventListener('change', () => {
-    const el = vid();
-    if (el && el.duration) el.currentTime = seek.value / 1000 * el.duration;
-    seeking = false;
   });
 
-  // ---------- playlist ----------
-  filesInput.addEventListener('change', () => {
-    const wasEmpty = items.length === 0;
-    for (const f of filesInput.files) {
-      const url = URL.createObjectURL(f);
-      items.push({ name: f.name, url, el: makeVideo(url) });
+  function iphoneFullscreen() {
+    if (!video.src) return;
+    if (video.webkitEnterFullscreen) {
+      try { video.webkitEnterFullscreen(); } catch (e) {}
     }
-    filesInput.value = '';
-    if (wasEmpty && items.length) { show(0); if (autoplay) start(); }
-    else render();
+  }
+
+  // When leaving Apple's player, iPhone sometimes pauses the video: just keep it going
+  video.addEventListener('webkitendfullscreen', () => {
+    setTimeout(() => { if (video.paused) tryAutoplay(); }, 300);
   });
 
-  function render() {
-    list.innerHTML = '';
-    items.forEach((item, i) => {
-      const li = document.createElement('li');
-      if (i === current) li.classList.add('active');
-      li.innerHTML = `<span class="num">${i === current ? '▶' : i + 1}</span><span class="name"></span><button class="x" aria-label="Remove">✕</button>`;
-      li.querySelector('.name').textContent = item.name;
-      li.onclick = e => {
-        if (e.target.classList.contains('x')) { removeAt(i); return; }
-        gesture(() => { show(i); start(); });
-      };
-      list.appendChild(li);
-    });
-    empty.style.display = items.length ? 'none' : 'block';
+  document.addEventListener('fullscreenchange', () => { updateFullIcon(); setTimeout(setScreenSize, 100); });
+  document.addEventListener('webkitfullscreenchange', () => { updateFullIcon(); setTimeout(setScreenSize, 100); });
+  updateFullIcon();
+
+  // ---------------------------------------------------------
+  // 6. LOAD A VIDEO: file picker, or VIDEO_URL on page load
+  // ---------------------------------------------------------
+  let currentObjectUrl = null;
+
+  function loadSource(src) {
+    forceMute();                          // every new video starts muted again
+    video.src = src;
+    video.load();
+    tryAutoplay();
+    updateMuteIcon();
   }
 
-  function removeAt(i) {
-    const it = items[i];
-    it.el.pause(); it.el.removeAttribute('src'); it.el.load(); it.el.remove();
-    URL.revokeObjectURL(it.url);
-    items.splice(i, 1);
-    if (i === current) {
-      current = -1;
-      if (items.length) show(Math.min(i, items.length - 1));
-      else { hint.style.display = 'flex'; showSoundBtn(false); tapBtn.style.display = 'none'; layout(); }
-    } else if (i < current) current--;
-    render(); refresh();
-  }
+  fileInput.addEventListener('change', () => {
+    const file = fileInput.files[0];
+    if (!file) return;
+    if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
+    currentObjectUrl = URL.createObjectURL(file);   // plays straight from the phone, no upload
+    loadSource(currentObjectUrl);
+    fileInput.value = '';
+  });
 
-  function refresh() {
-    const el = vid();
-    playBtn.innerHTML = (!el || el.paused) ? ICON_PLAY : ICON_PAUSE;
-    const m = el ? el.muted : wantMuted;
-    muteBtn.innerHTML = m ? ICON_MUTED : ICON_SOUND;
-    muteBtn.classList.toggle('on', m);
-    autoBtn.textContent = 'Autoplay: ' + (autoplay ? 'On' : 'Off');
-    autoBtn.classList.toggle('on', autoplay);
-  }
+  // If VIDEO_URL is missing (404), quietly fall back to the file picker
+  video.addEventListener('error', () => {
+    if (!currentObjectUrl) {
+      empty.style.display = 'flex';
+      tapToPlay.classList.remove('show');
+      video.removeAttribute('src');
+    }
+  });
 
-  status('Version ' + VERSION + ' loaded');
-  refresh(); render(); layout(); paintSeek();
+  window.addEventListener('load', () => {
+    if (VIDEO_URL) loadSource(VIDEO_URL);
+  });
 </script>
 </body>
 </html>
