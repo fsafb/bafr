@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#000000">
-<title>Rotate Player v8</title>
+<title>Rotate Player v9</title>
 <style>
   /* =========================================================
      BASE
@@ -138,6 +138,21 @@
   .mix.on .dot { background: #1ed760; }          /* Spotify green when on */
   .mix:disabled { opacity: .5; }
   body.playing .mix { opacity: .6; }
+
+  /* Video volume / boost slider, bottom-center */
+  .boost {
+    position: fixed; z-index: 5;
+    left: 50%; transform: translateX(-50%);
+    bottom: calc(20px + env(safe-area-inset-bottom));
+    width: min(60vw, 280px); height: 44px; padding: 0 14px; border-radius: 22px;
+    background: rgba(0,0,0,.55); color: #fff; font-size: 13px; font-weight: 600;
+    display: flex; align-items: center; gap: 10px;
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  }
+  .boost input { flex: 1; -webkit-appearance: none; appearance: none; height: 28px; background: transparent; }
+  .boost input::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: rgba(255,255,255,.3); }
+  .boost input::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; border-radius: 50%; background: #fff; margin-top: -8px; }
+  .boost span { width: 42px; text-align: right; font-variant-numeric: tabular-nums; }
   body.playing .pick { opacity: .35; }    /* fade out of the way while playing */
 
   .ver {
@@ -183,7 +198,13 @@
 
 <button class="mix" id="mixBtn"><span class="dot"></span><span id="mixLabel">Mix with Spotify</span></button>
 
-<div class="ver">v8</div>
+<div class="boost" id="boost">
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="#fff"><path d="M3 9v6h4l5 5V4L7 9zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z"/></svg>
+  <input type="range" id="boostRange" min="0" max="400" step="10" value="200" aria-label="Video volume">
+  <span id="boostVal">200%</span>
+</div>
+
+<div class="ver">v9</div>
 
 <script>
   // =========================================================
@@ -288,6 +309,7 @@
   muteBtn.addEventListener('click', () => {
     if (video.muted) {
       applyMix();
+      setupAudio();          // this tap also starts the boost
       video.muted = false;
       video.volume = 1;
       if (video.paused) video.play().catch(() => {});   // this tap also counts for play
@@ -340,6 +362,70 @@
   });
   applyMix();        // set it before any sound ever plays
   updateMixBtn();
+
+  // ---------------------------------------------------------
+  // 5c. VIDEO VOLUME / BOOST (Web Audio)
+  //   On iPhone, video.volume is ignored: the hardware buttons control ONE volume
+  //   for both Spotify and the video. To make the video louder than Spotify, we send
+  //   its sound through the Web Audio engine and turn it up with a GainNode
+  //   (100% = normal, up to 400%). A limiter after it stops loud parts from crackling.
+  //   This needs a tap to start (iOS rule), so it switches on with the first tap on
+  //   the unmute button or the slider.
+  // ---------------------------------------------------------
+  const boostRange = document.getElementById('boostRange');
+  const boostVal = document.getElementById('boostVal');
+  let audioCtx = null, gainNode = null;
+  let boost = 2;
+  try { const b = parseFloat(localStorage.getItem('boost')); if (!isNaN(b)) boost = b; } catch (e) {}
+  boostRange.value = Math.round(boost * 100);
+  boostVal.textContent = boostRange.value + '%';
+
+  function setupAudio() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    if (!audioCtx) {
+      try {
+        audioCtx = new AC();
+        const source = audioCtx.createMediaElementSource(video);
+        gainNode = audioCtx.createGain();
+        const limiter = audioCtx.createDynamicsCompressor();
+        limiter.threshold.value = -2;   // only kicks in near the top
+        limiter.knee.value = 0;
+        limiter.ratio.value = 20;
+        limiter.attack.value = 0.003;
+        limiter.release.value = 0.15;
+        source.connect(gainNode);
+        gainNode.connect(limiter);
+        limiter.connect(audioCtx.destination);
+        applyBoost();
+      } catch (e) {
+        console.warn('Boost not available:', e);
+        audioCtx = null; gainNode = null;
+        return;
+      }
+    }
+    if (audioCtx.state !== 'running') audioCtx.resume().catch(() => {});
+  }
+
+  function applyBoost() {
+    if (gainNode) gainNode.gain.value = video.muted ? 0 : boost;
+  }
+
+  boostRange.addEventListener('input', () => {
+    boost = boostRange.value / 100;
+    boostVal.textContent = boostRange.value + '%';
+    try { localStorage.setItem('boost', boost); } catch (e) {}
+    applyBoost();
+  });
+  // touching the slider counts as a tap, so start the audio engine there too
+  boostRange.addEventListener('touchstart', setupAudio, { passive: true });
+  boostRange.addEventListener('pointerdown', setupAudio);
+  video.addEventListener('volumechange', applyBoost);
+
+  // iPhone pauses the audio engine when you leave the page; the next tap resumes it
+  document.addEventListener('touchend', () => {
+    if (audioCtx && audioCtx.state !== 'running') audioCtx.resume().catch(() => {});
+  }, { passive: true });
 
   // ---------------------------------------------------------
   // 5b. FULLSCREEN
