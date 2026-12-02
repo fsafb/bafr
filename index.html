@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#000000">
-<title>Rotate Player v7</title>
+<title>Rotate Player v8</title>
 <style>
   /* =========================================================
      BASE
@@ -122,6 +122,22 @@
     transition: opacity .4s;
   }
   .pick input { display: none; }
+
+  /* "Mix with Spotify" toggle, top-right */
+  .mix {
+    position: fixed; z-index: 5;
+    right: calc(16px + env(safe-area-inset-right));
+    top: calc(16px + env(safe-area-inset-top));
+    height: 40px; padding: 0 14px; border-radius: 20px; border: none;
+    background: rgba(0,0,0,.55); color: #fff; font-size: 14px; font-weight: 500;
+    display: flex; align-items: center; gap: 8px;
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    transition: opacity .4s;
+  }
+  .mix .dot { width: 10px; height: 10px; border-radius: 50%; background: #666; }
+  .mix.on .dot { background: #1ed760; }          /* Spotify green when on */
+  .mix:disabled { opacity: .5; }
+  body.playing .mix { opacity: .6; }
   body.playing .pick { opacity: .35; }    /* fade out of the way while playing */
 
   .ver {
@@ -165,7 +181,9 @@
   <input type="file" id="fileInput" accept="video/mp4,video/*">
 </label>
 
-<div class="ver">v7</div>
+<button class="mix" id="mixBtn"><span class="dot"></span><span id="mixLabel">Mix with Spotify</span></button>
+
+<div class="ver">v8</div>
 
 <script>
   // =========================================================
@@ -269,6 +287,7 @@
   }
   muteBtn.addEventListener('click', () => {
     if (video.muted) {
+      applyMix();
       video.muted = false;
       video.volume = 1;
       if (video.paused) video.play().catch(() => {});   // this tap also counts for play
@@ -279,6 +298,48 @@
   });
   video.addEventListener('volumechange', updateMuteIcon);
   updateMuteIcon();
+
+  // ---------------------------------------------------------
+  // 5a. MIX WITH SPOTIFY (Audio Session API, iOS 16.4+)
+  //   Normally a website's video sound pauses Spotify/Music.
+  //   audioSession.type = 'ambient' asks iOS to MIX our sound with other apps instead.
+  //   Catch: in ambient mode iOS obeys the silent switch, so if the phone is on
+  //   silent, the video's sound is muted (Spotify keeps playing).
+  //   'auto' = normal behaviour (video sound pauses Spotify).
+  // ---------------------------------------------------------
+  const mixBtn = document.getElementById('mixBtn');
+  const mixLabel = document.getElementById('mixLabel');
+  const mixSupported = !!(navigator.audioSession && 'type' in navigator.audioSession);
+  let mixOn = true;
+  try { mixOn = localStorage.getItem('mix') !== 'false'; } catch (e) {}
+
+  function applyMix() {
+    if (!mixSupported) return;
+    try { navigator.audioSession.type = mixOn ? 'ambient' : 'auto'; } catch (e) {}
+  }
+  function updateMixBtn() {
+    if (!mixSupported) {
+      mixBtn.disabled = true;
+      mixLabel.textContent = 'Mix: not supported here';
+      return;
+    }
+    mixBtn.classList.toggle('on', mixOn);
+    mixLabel.textContent = 'Mix with Spotify: ' + (mixOn ? 'On' : 'Off');
+  }
+  mixBtn.addEventListener('click', () => {
+    mixOn = !mixOn;
+    try { localStorage.setItem('mix', mixOn); } catch (e) {}
+    applyMix();
+    // If sound is already playing, restart playback inside this tap
+    // so iOS picks up the new setting right away.
+    if (!video.muted && !video.paused) {
+      video.pause();
+      video.play().catch(() => {});
+    }
+    updateMixBtn();
+  });
+  applyMix();        // set it before any sound ever plays
+  updateMixBtn();
 
   // ---------------------------------------------------------
   // 5b. FULLSCREEN
