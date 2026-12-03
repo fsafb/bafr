@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#000000">
-<title>Rotate Player v9</title>
+<title>Rotate Player v10</title>
 <style>
   /* =========================================================
      BASE
@@ -165,6 +165,73 @@
     position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
     color: #666; font-size: 15px; pointer-events: none; text-align: center; padding: 24px;
   }
+
+  /* =========================================================
+     X (TWITTER) DOWNLOADER
+     ========================================================= */
+  .xbtn {
+    position: fixed; z-index: 5;
+    left: calc(144px + env(safe-area-inset-left));
+    top: calc(16px + env(safe-area-inset-top));
+    width: 40px; height: 40px; border-radius: 20px; border: none;
+    background: rgba(0,0,0,.55); color: #fff; font-size: 17px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center;
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    transition: opacity .4s;
+  }
+  body.playing .xbtn { opacity: .6; }
+
+  .sheet-bg {
+    position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.5);
+    display: none;
+  }
+  .sheet-bg.open { display: block; }
+  .sheet {
+    position: fixed; z-index: 21; left: 0; right: 0; bottom: 0;
+    max-width: 640px; margin: 0 auto;
+    max-height: 86vh; max-height: 86dvh; overflow-y: auto; -webkit-overflow-scrolling: touch;
+    background: #141416; border-radius: 20px 20px 0 0;
+    padding: 18px 16px calc(20px + env(safe-area-inset-bottom));
+    transform: translateY(105%); transition: transform .28s ease;
+    box-shadow: 0 -10px 40px rgba(0,0,0,.5);
+  }
+  .sheet.open { transform: translateY(0); }
+  .sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+  .sheet-head h2 { font-size: 17px; font-weight: 600; }
+  .close { width: 36px; height: 36px; border: none; border-radius: 50%; background: #222; color: #aaa; font-size: 16px; }
+
+  .xrow { display: flex; gap: 8px; }
+  .xrow input {
+    flex: 1; min-width: 0; height: 46px; padding: 0 14px; border-radius: 12px;
+    border: 1px solid #2a2a2e; background: #0d0d0f; color: #fff; font-size: 16px; /* 16px = no iOS zoom */
+  }
+  .xrow input:focus { outline: none; border-color: #2b5cff; }
+  .sbtn {
+    height: 46px; padding: 0 16px; border-radius: 12px; border: none;
+    background: #222; color: #fff; font-size: 15px; font-weight: 600; white-space: nowrap;
+  }
+  .sbtn.primary { background: #2b5cff; }
+  .sbtn.green { background: #1f9d55; }
+  .sbtn:disabled { opacity: .5; }
+
+  .xmsg { font-size: 13px; color: #999; margin: 10px 2px 0; min-height: 1.2em; }
+  .xmsg.err { color: #ff6b6b; }
+
+  .xall { margin-top: 14px; display: none; }
+  .xall .sbtn { width: 100%; }
+  .xgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+  .xitem { background: #0d0d0f; border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; }
+  .xitem.wide { grid-column: 1 / -1; }
+  .xthumb { position: relative; background: #000; aspect-ratio: 1 / 1; }
+  .xitem.wide .xthumb { aspect-ratio: 16 / 9; }
+  .xthumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .xbadge {
+    position: absolute; left: 8px; top: 8px; padding: 3px 8px; border-radius: 8px;
+    background: rgba(0,0,0,.7); font-size: 11px; font-weight: 600;
+  }
+  .xacts { display: flex; gap: 6px; padding: 8px; }
+  .xacts .sbtn { flex: 1; height: 40px; font-size: 14px; padding: 0 8px; }
+  .xnote { font-size: 12px; color: #666; margin-top: 14px; line-height: 1.5; }
 </style>
 </head>
 <body>
@@ -196,7 +263,7 @@
   <input type="file" id="fileInput" accept="video/mp4,video/*">
 </label>
 
-<button class="mix" id="mixBtn"><span class="dot"></span><span id="mixLabel">Mix with Spotify</span></button>
+<button class="mix" id="mixBtn"><span class="dot"></span><span id="mixLabel">Mix</span></button>
 
 <div class="boost" id="boost">
   <svg width="16" height="16" viewBox="0 0 24 24" fill="#fff"><path d="M3 9v6h4l5 5V4L7 9zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z"/></svg>
@@ -204,7 +271,26 @@
   <span id="boostVal">200%</span>
 </div>
 
-<div class="ver">v9</div>
+<button class="xbtn" id="xBtn" aria-label="Download from X">𝕏</button>
+
+<div class="sheet-bg" id="sheetBg"></div>
+<div class="sheet" id="sheet" role="dialog" aria-label="Download from X">
+  <div class="sheet-head">
+    <h2>Download from X</h2>
+    <button class="close" id="sheetClose" aria-label="Close">✕</button>
+  </div>
+  <div class="xrow">
+    <input id="xUrl" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"
+           placeholder="Paste a post link (x.com/…/status/…)">
+    <button class="sbtn primary" id="xGet">Get</button>
+  </div>
+  <div class="xmsg" id="xMsg"></div>
+  <div class="xall" id="xAll"><button class="sbtn" id="xAllBtn">Save all images</button></div>
+  <div class="xgrid" id="xGrid"></div>
+  <p class="xnote">Works with public posts. Images are saved at their original resolution, videos at the best quality X has. On iPhone, tap Save, then "Save to Photos".</p>
+</div>
+
+<div class="ver">v10</div>
 
 <script>
   // =========================================================
@@ -342,11 +428,11 @@
   function updateMixBtn() {
     if (!mixSupported) {
       mixBtn.disabled = true;
-      mixLabel.textContent = 'Mix: not supported here';
+      mixLabel.textContent = 'Mix: n/a';
       return;
     }
     mixBtn.classList.toggle('on', mixOn);
-    mixLabel.textContent = 'Mix with Spotify: ' + (mixOn ? 'On' : 'Off');
+    mixLabel.textContent = 'Mix: ' + (mixOn ? 'On' : 'Off');
   }
   mixBtn.addEventListener('click', () => {
     mixOn = !mixOn;
@@ -507,6 +593,265 @@
   window.addEventListener('load', () => {
     if (VIDEO_URL) loadSource(VIDEO_URL);
   });
+
+  // =========================================================
+  // 7. X (TWITTER) DOWNLOADER
+  //   A website on GitHub Pages can't read x.com directly (browsers block it),
+  //   so we ask FxTwitter's free public API for the post's media, with
+  //   vxTwitter as a backup. Then:
+  //   - images: pbs.twimg.com/media/<id>?format=jpg&name=orig  = original size
+  //   - videos: the MP4 with the highest bitrate = best quality
+  //   Saving on iPhone is 2 taps on purpose: tap 1 downloads the file, tap 2
+  //   opens the share sheet ("Save to Photos"). iOS only allows the share sheet
+  //   straight from a tap, and the download takes too long to fit in one.
+  // =========================================================
+  const xBtn = document.getElementById('xBtn');
+  const sheet = document.getElementById('sheet');
+  const sheetBg = document.getElementById('sheetBg');
+  const xUrl = document.getElementById('xUrl');
+  const xGet = document.getElementById('xGet');
+  const xMsg = document.getElementById('xMsg');
+  const xGrid = document.getElementById('xGrid');
+  const xAll = document.getElementById('xAll');
+  const xAllBtn = document.getElementById('xAllBtn');
+
+  function openSheet() { sheet.classList.add('open'); sheetBg.classList.add('open'); }
+  function closeSheet() { sheet.classList.remove('open'); sheetBg.classList.remove('open'); xUrl.blur(); }
+  xBtn.addEventListener('click', openSheet);
+  sheetBg.addEventListener('click', closeSheet);
+  document.getElementById('sheetClose').addEventListener('click', closeSheet);
+
+  function msg(text, isErr) { xMsg.textContent = text; xMsg.classList.toggle('err', !!isErr); }
+
+  // Accepts x.com / twitter.com / mobile / fxtwitter / vxtwitter links, or just the number
+  function parsePost(input) {
+    const s = (input || '').trim();
+    if (/^\d{5,25}$/.test(s)) return { user: 'i', id: s };
+    const m = s.match(/(?:twitter\.com|x\.com|fxtwitter\.com|fixupx\.com|vxtwitter\.com|fixvx\.com)\/([^\/?#]+)\/status(?:es)?\/(\d+)/i);
+    return m ? { user: m[1], id: m[2] } : null;
+  }
+
+  // Original-size image URL
+  function origImage(url) {
+    try {
+      const u = new URL(url);
+      if (u.hostname !== 'pbs.twimg.com') return url;
+      let fmt = u.searchParams.get('format');
+      let path = u.pathname.replace(/:(orig|large|medium|small|thumb)$/, '');
+      const ext = path.match(/\.(jpe?g|png|webp)$/i);
+      if (ext) { fmt = fmt || ext[1].toLowerCase().replace('jpeg', 'jpg'); path = path.replace(/\.(jpe?g|png|webp)$/i, ''); }
+      if (!fmt || fmt === 'webp') fmt = 'jpg';
+      return 'https://pbs.twimg.com' + path + '?format=' + fmt + '&name=orig';
+    } catch (e) { return url; }
+  }
+
+  // Best MP4 from a list of variants
+  function bestVariant(variants) {
+    const mp4 = (variants || []).filter(v => (v.content_type || v.type || '').includes('mp4') || /\.mp4(\?|$)/.test(v.url || v.src || ''));
+    if (!mp4.length) return null;
+    mp4.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
+    return mp4[0].url || mp4[0].src;
+  }
+
+  // Turn either API's answer into one simple list
+  function collectMedia(json) {
+    const out = [];
+    const post = json.tweet || json.status || json;
+    const media = post.media || {};
+    const all = media.all || [].concat(media.photos || [], media.videos || []);
+    for (const m of all) {
+      if (m.type === 'photo') {
+        out.push({ kind: 'image', url: origImage(m.url), thumb: m.url, w: m.width, h: m.height });
+      } else if (m.type === 'video' || m.type === 'gif') {
+        const best = bestVariant(m.variants) || m.url;
+        out.push({ kind: 'video', url: best, thumb: m.thumbnail_url, w: m.width, h: m.height, gif: m.type === 'gif' });
+      }
+    }
+    // vxTwitter format
+    if (!out.length && Array.isArray(json.media_extended)) {
+      for (const m of json.media_extended) {
+        const w = m.size && m.size.width, h = m.size && m.size.height;
+        if (m.type === 'image') out.push({ kind: 'image', url: origImage(m.url), thumb: m.url, w, h });
+        else if (m.type === 'video' || m.type === 'gif') out.push({ kind: 'video', url: m.url, thumb: m.thumbnail_url, w, h, gif: m.type === 'gif' });
+      }
+    }
+    const author = (post.author && (post.author.screen_name || post.author.username)) || json.user_screen_name || '';
+    return { items: out, author };
+  }
+
+  async function fetchJson(url) {
+    const r = await fetch(url, { headers: { 'Accept': 'application/json' } });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json();
+  }
+
+  async function lookUp(post) {
+    const tries = [
+      'https://api.fxtwitter.com/' + post.user + '/status/' + post.id,
+      'https://api.vxtwitter.com/' + post.user + '/status/' + post.id,
+    ];
+    let lastErr;
+    for (const url of tries) {
+      try {
+        const json = await fetchJson(url);
+        const res = collectMedia(json);
+        if (res.items.length) return res;
+        lastErr = new Error('no media');
+      } catch (e) { lastErr = e; }
+    }
+    throw lastErr || new Error('failed');
+  }
+
+  let found = [];        // current results
+  let postInfo = null;
+
+  xGet.addEventListener('click', async () => {
+    const post = parsePost(xUrl.value);
+    if (!post) { msg('That doesn\'t look like a post link.', true); return; }
+    xGet.disabled = true; xGrid.innerHTML = ''; xAll.style.display = 'none'; found = [];
+    msg('Looking up the post…');
+    try {
+      const res = await lookUp(post);
+      postInfo = { id: post.id, author: res.author || post.user };
+      found = res.items.map((it, i) => Object.assign(it, { name: fileName(it, i) }));
+      renderFound();
+      const imgs = found.filter(f => f.kind === 'image').length;
+      const vids = found.length - imgs;
+      msg([vids ? vids + ' video' + (vids > 1 ? 's' : '') : '', imgs ? imgs + ' image' + (imgs > 1 ? 's' : '') : ''].filter(Boolean).join(' + ') + ' found');
+    } catch (e) {
+      msg(e.message === 'no media'
+        ? 'This post has no images or videos.'
+        : 'Couldn\'t load that post. Is it public? (' + e.message + ')', true);
+    }
+    xGet.disabled = false;
+  });
+  xUrl.addEventListener('keydown', e => { if (e.key === 'Enter') xGet.click(); });
+
+  function fileName(it, i) {
+    const ext = it.kind === 'video' ? 'mp4' : ((it.url.match(/format=(\w+)/) || [])[1] || 'jpg');
+    return 'x_' + (postInfo.author || 'post') + '_' + postInfo.id + '_' + (i + 1) + '.' + ext;
+  }
+
+  function renderFound() {
+    xGrid.innerHTML = '';
+    const imgCount = found.filter(f => f.kind === 'image').length;
+    xAll.style.display = imgCount > 1 ? 'block' : 'none';
+    xAllBtn.textContent = 'Save all ' + imgCount + ' images';
+    xAllBtn.className = 'sbtn'; xAllBtn.disabled = false; xAllBtn._files = null;
+
+    found.forEach((it, i) => {
+      const card = document.createElement('div');
+      card.className = 'xitem' + (it.kind === 'video' || found.length === 1 ? ' wide' : '');
+      const res = (it.w && it.h) ? it.w + '×' + it.h : '';
+      card.innerHTML =
+        '<div class="xthumb"><img alt="" loading="lazy"><span class="xbadge"></span></div>' +
+        '<div class="xacts"></div>';
+      card.querySelector('img').src = it.thumb || it.url;
+      card.querySelector('.xbadge').textContent = (it.kind === 'video' ? (it.gif ? 'GIF' : 'Video') : 'Image') + (res ? ' · ' + res : '');
+      const acts = card.querySelector('.xacts');
+
+      if (it.kind === 'video') {
+        const play = document.createElement('button');
+        play.className = 'sbtn'; play.textContent = '▶ Play here';
+        play.onclick = () => playHere(it, play);
+        acts.appendChild(play);
+      }
+      const saveBtn = document.createElement('button');
+      saveBtn.className = 'sbtn primary'; saveBtn.textContent = 'Save';
+      saveBtn.onclick = () => saveFlow([it], saveBtn);
+      acts.appendChild(saveBtn);
+      xGrid.appendChild(card);
+    });
+  }
+
+  xAllBtn.addEventListener('click', () => saveFlow(found.filter(f => f.kind === 'image'), xAllBtn));
+
+  // Download a media file into memory (needs the CDN to allow it; twimg does)
+  async function getBlob(it) {
+    if (it.blob) return it.blob;
+    const r = await fetch(it.url);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    it.blob = await r.blob();
+    return it.blob;
+  }
+
+  const canShareFiles = () => {
+    try {
+      return !!(navigator.canShare && navigator.share &&
+        navigator.canShare({ files: [new File(['x'], 'x.jpg', { type: 'image/jpeg' })] }));
+    } catch (e) { return false; }
+  };
+
+  // Tap 1: download.  Tap 2 (iPhone): share sheet → Save to Photos.
+  async function saveFlow(items, btn) {
+    if (btn._files) {                         // second tap: files are ready
+      shareOrDownload(btn._files, btn);
+      return;
+    }
+    const label = btn.textContent;
+    btn.disabled = true;
+    try {
+      const files = [];
+      for (let i = 0; i < items.length; i++) {
+        btn.textContent = items.length > 1 ? 'Downloading ' + (i + 1) + '/' + items.length + '…' : 'Downloading…';
+        const blob = await getBlob(items[i]);
+        const type = blob.type || (items[i].kind === 'video' ? 'video/mp4' : 'image/jpeg');
+        files.push(new File([blob], items[i].name, { type }));
+      }
+      btn._files = files;
+      btn.disabled = false;
+      if (canShareFiles()) {
+        btn.textContent = items.length > 1 ? '⬇ Tap to save ' + items.length : '⬇ Tap to save';
+        btn.className = 'sbtn green';
+      } else {
+        shareOrDownload(files, btn);          // computer: just download
+        btn.textContent = label;
+        btn._files = null;
+      }
+    } catch (e) {
+      // Download blocked: open the file instead (long-press / share it from there)
+      btn.disabled = false;
+      btn.textContent = label;
+      msg('Direct save didn\'t work, opening the file instead. Use Share → Save there.', true);
+      for (const it of items) window.open(it.url, '_blank');
+    }
+  }
+
+  function shareOrDownload(files, btn) {
+    if (canShareFiles() && navigator.canShare({ files })) {
+      navigator.share({ files }).then(() => {
+        btn.textContent = '✓ Saved'; btn.className = 'sbtn';
+        setTimeout(() => { btn._files = null; btn.textContent = btn === xAllBtn ? 'Save all ' + files.length + ' images' : 'Save'; btn.className = btn === xAllBtn ? 'sbtn' : 'sbtn primary'; }, 2500);
+      }).catch(err => {
+        if (err && err.name === 'AbortError') return;   // you closed the share sheet
+        msg('Couldn\'t open the share sheet (' + (err && err.name) + ')', true);
+      });
+    } else {
+      for (const f of files) {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(f);
+        a.download = f.name;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      }
+    }
+  }
+
+  // Play the X video in our player (downloaded first, so rotate + boost work)
+  async function playHere(it, btn) {
+    const label = btn.textContent;
+    btn.disabled = true; btn.textContent = 'Loading…';
+    try {
+      const blob = await getBlob(it);
+      if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
+      currentObjectUrl = URL.createObjectURL(blob);
+      loadSource(currentObjectUrl);
+      closeSheet();
+    } catch (e) {
+      msg('Couldn\'t load the video to play here (' + e.message + ')', true);
+    }
+    btn.disabled = false; btn.textContent = label;
+  }
 </script>
 </body>
 </html>
