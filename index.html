@@ -9,7 +9,7 @@
 <!-- Don't tell other sites where requests come from: X's video server (video.twimg.com)
      answers "Access denied" when a request says it came from another website. -->
 <meta name="referrer" content="no-referrer">
-<title>Rotate Player v12</title>
+<title>Rotate Player v13</title>
 <style>
   /* =========================================================
      BASE
@@ -234,6 +234,24 @@
   }
   .xacts { display: flex; gap: 6px; padding: 8px; }
   .xacts .sbtn { flex: 1; height: 40px; font-size: 14px; padding: 0 8px; }
+  /* Save menu (phones) */
+  .smenu-bg { position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,.55); display: none; align-items: flex-end; justify-content: center; }
+  .smenu-bg.open { display: flex; }
+  .smenu {
+    width: 100%; max-width: 480px; background: #1b1b1f; border-radius: 18px 18px 0 0;
+    padding: 16px 14px calc(16px + env(safe-area-inset-bottom));
+  }
+  .smenu h3 { font-size: 15px; font-weight: 600; margin: 2px 4px 4px; }
+  .smenu .sub { font-size: 12px; color: #888; margin: 0 4px 12px; min-height: 1.2em; }
+  .smenu .opt {
+    width: 100%; display: flex; align-items: center; gap: 12px; text-align: left;
+    min-height: 56px; padding: 10px 14px; margin-bottom: 8px; border-radius: 12px; border: none;
+    background: #26262b; color: #fff; font-size: 15px; font-weight: 600;
+  }
+  .smenu .opt small { display: block; font-size: 12px; font-weight: 400; color: #999; margin-top: 2px; }
+  .smenu .opt .ic { font-size: 20px; width: 26px; text-align: center; }
+  .smenu .opt:disabled { opacity: .4; }
+  .smenu .cancel { width: 100%; height: 48px; border: none; border-radius: 12px; background: none; color: #aaa; font-size: 15px; }
   .xnote { font-size: 12px; color: #666; margin-top: 14px; line-height: 1.5; }
 </style>
 </head>
@@ -293,7 +311,18 @@
   <p class="xnote">Works with public posts. Images are saved at their original resolution, videos at the best quality X has. On iPhone, tap Save, then "Save to Photos".</p>
 </div>
 
-<div class="ver">v12</div>
+<div class="smenu-bg" id="smenuBg">
+  <div class="smenu" role="dialog" aria-label="Save">
+    <h3 id="smenuTitle">Save</h3>
+    <div class="sub" id="smenuSub"></div>
+    <button class="opt" id="optPhotos"><span class="ic">🖼</span><span>Save to Photos<small>iPhone share menu</small></span></button>
+    <button class="opt" id="optBrowser"><span class="ic">⬇</span><span>Download with browser<small>Goes to your browser's downloads (Aloha, Safari, Chrome…)</small></span></button>
+    <button class="opt" id="optOpen"><span class="ic">↗</span><span>Open in new tab<small>Then use the browser's own download / save button</small></span></button>
+    <button class="cancel" id="smenuCancel">Cancel</button>
+  </div>
+</div>
+
+<div class="ver">v13</div>
 
 <script>
   // =========================================================
@@ -773,20 +802,36 @@
       }
       const saveBtn = document.createElement('button');
       saveBtn.className = 'sbtn primary'; saveBtn.textContent = 'Save';
-      saveBtn.onclick = () => saveFlow([it], saveBtn);
+      saveBtn.onclick = () => isTouch() ? openSaveMenu([it]) : saveFlow([it], saveBtn);
       acts.appendChild(saveBtn);
       xGrid.appendChild(card);
     });
   }
 
-  xAllBtn.addEventListener('click', () => saveFlow(found.filter(f => f.kind === 'image'), xAllBtn));
+  xAllBtn.addEventListener('click', () => {
+    const imgs = found.filter(f => f.kind === 'image');
+    isTouch() ? openSaveMenu(imgs) : saveFlow(imgs, xAllBtn);
+  });
 
   // Download a media file into memory (needs the CDN to allow it; twimg does)
-  async function getBlob(it) {
+  async function getBlob(it, onProgress) {
     if (it.blob) return it.blob;
     const r = await fetch(it.url, { referrerPolicy: 'no-referrer' });
     if (!r.ok) throw new Error('HTTP ' + r.status);
-    it.blob = await r.blob();
+    const total = +r.headers.get('Content-Length') || 0;
+    if (!r.body || !total || !onProgress) {
+      it.blob = await r.blob();
+    } else {
+      const reader = r.body.getReader();
+      const chunks = []; let got = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value); got += value.length;
+        onProgress(got / total);
+      }
+      it.blob = new Blob(chunks, { type: r.headers.get('Content-Type') || '' });
+    }
     return it.blob;
   }
 
@@ -854,6 +899,93 @@
       }
     }
   }
+
+  // ---------------------------------------------------------
+  // SAVE MENU (phones): choose how to save.
+  //   - Save to Photos: iPhone share menu (needs the file downloaded first)
+  //   - Download with browser: a normal download, so Aloha / Safari / Chrome
+  //     put it in their own downloads list
+  //   - Open in new tab: the raw file; for videos, Aloha shows its own
+  //     download button there. Always works, even when X blocks the others.
+  // The file starts downloading as soon as the menu opens, so the first two
+  // options are ready to tap (iPhone needs a fresh tap for the share menu).
+  // ---------------------------------------------------------
+  const isTouch = () => window.matchMedia('(pointer: coarse)').matches;
+  const smenuBg = document.getElementById('smenuBg');
+  const smenuTitle = document.getElementById('smenuTitle');
+  const smenuSub = document.getElementById('smenuSub');
+  const optPhotos = document.getElementById('optPhotos');
+  const optBrowser = document.getElementById('optBrowser');
+  const optOpen = document.getElementById('optOpen');
+  let menuItems = [], menuFiles = null, menuToken = 0;
+
+  function closeSaveMenu() { smenuBg.classList.remove('open'); menuToken++; }
+  document.getElementById('smenuCancel').onclick = closeSaveMenu;
+  smenuBg.addEventListener('click', e => { if (e.target === smenuBg) closeSaveMenu(); });
+
+  async function openSaveMenu(items) {
+    const token = ++menuToken;
+    menuItems = items; menuFiles = null;
+    const n = items.length, isVid = items[0].kind === 'video';
+    smenuTitle.textContent = 'Save ' + (n > 1 ? n + ' images' : (isVid ? 'video' : 'image'));
+    optPhotos.style.display = canShareFilesTouch() ? '' : 'none';
+    optOpen.querySelector('small').textContent = n > 1
+      ? 'Opens ' + n + ' tabs, then save each one'
+      : (isVid ? 'Then use Aloha\'s download button on the video' : 'Then long-press the image to save it');
+    optPhotos.disabled = true; optBrowser.disabled = true; optOpen.disabled = false;
+    smenuSub.textContent = 'Preparing…';
+    smenuBg.classList.add('open');
+    try {
+      const files = [];
+      for (let i = 0; i < n; i++) {
+        const blob = await getBlob(items[i], p => {
+          if (token === menuToken) smenuSub.textContent = 'Preparing' + (n > 1 ? ' ' + (i + 1) + '/' + n : '') + '… ' + Math.round(p * 100) + '%';
+        });
+        if (token !== menuToken) return;
+        const type = blob.type || (items[i].kind === 'video' ? 'video/mp4' : 'image/jpeg');
+        files.push(new File([blob], items[i].name, { type }));
+      }
+      menuFiles = files;
+      const mb = files.reduce((a, f) => a + f.size, 0) / 1048576;
+      smenuSub.textContent = 'Ready · ' + (mb < 1 ? Math.round(mb * 1024) + ' KB' : mb.toFixed(1) + ' MB');
+      optPhotos.disabled = false; optBrowser.disabled = false;
+    } catch (e) {
+      if (token !== menuToken) return;
+      smenuSub.textContent = 'X blocked direct saving for this one. Use "Open in new tab".';
+    }
+  }
+
+  function canShareFilesTouch() {
+    try { return !!(navigator.canShare && navigator.share && navigator.canShare({ files: [new File(['x'], 'x.jpg', { type: 'image/jpeg' })] })); }
+    catch (e) { return false; }
+  }
+
+  optPhotos.onclick = () => {
+    if (!menuFiles) return;
+    navigator.share({ files: menuFiles }).then(closeSaveMenu).catch(err => {
+      if (err && err.name === 'AbortError') return;
+      smenuSub.textContent = 'Share menu didn\'t open (' + (err && err.name) + '). Try "Download with browser".';
+    });
+  };
+
+  optBrowser.onclick = () => {
+    if (!menuFiles) return;
+    // one file per link click; small gaps so the browser doesn't drop the extras
+    menuFiles.forEach((f, i) => setTimeout(() => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(f);
+      a.download = f.name;
+      a.rel = 'noopener';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    }, i * 600));
+    smenuSub.textContent = 'Download started. Check your browser\'s downloads.';
+  };
+
+  optOpen.onclick = () => {
+    for (const it of menuItems) openNoReferrer(it.url);
+    closeSaveMenu();
+  };
 
   // Open a link in a new tab without sending a Referer
   function openNoReferrer(url) {
