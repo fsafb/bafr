@@ -6,7 +6,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#000000">
-<title>Rotate Player v11</title>
+<!-- Don't tell other sites where requests come from: X's video server (video.twimg.com)
+     answers "Access denied" when a request says it came from another website. -->
+<meta name="referrer" content="no-referrer">
+<title>Rotate Player v12</title>
 <style>
   /* =========================================================
      BASE
@@ -290,7 +293,7 @@
   <p class="xnote">Works with public posts. Images are saved at their original resolution, videos at the best quality X has. On iPhone, tap Save, then "Save to Photos".</p>
 </div>
 
-<div class="ver">v11</div>
+<div class="ver">v12</div>
 
 <script>
   // =========================================================
@@ -300,7 +303,15 @@
   // =========================================================
   const VIDEO_URL = 'video.mp4';
 
-  const video     = document.getElementById('video');
+  let video       = document.getElementById('video');
+
+  // All video event listeners go through onVideo(), so they can be moved onto a
+  // fresh <video> element if we ever have to swap it (see swapVideoElement).
+  const videoListeners = [];
+  function onVideo(type, fn, opts) {
+    videoListeners.push([type, fn, opts]);
+    video.addEventListener(type, fn, opts);
+  }
   const stage     = document.getElementById('stage');
   const tapToPlay = document.getElementById('tapToPlay');
   const muteBtn   = document.getElementById('muteBtn');
@@ -338,7 +349,7 @@
   // 3. ROTATE only if the video itself is horizontal
   //    (the CSS media query then decides: portrait phone → rotate)
   // ---------------------------------------------------------
-  video.addEventListener('loadedmetadata', () => {
+  onVideo('loadedmetadata', () => {
     const horizontal = video.videoWidth > video.videoHeight;
     stage.classList.toggle('rotate', horizontal);
     empty.style.display = 'none';
@@ -371,11 +382,11 @@
 
   // Also catch the case where iOS silently pauses the video (e.g. Low Power Mode
   // after returning to the tab) – offer the button again.
-  video.addEventListener('pause', () => {
+  onVideo('pause', () => {
     document.body.classList.remove('playing');
     if (!document.hidden && video.src) tapToPlay.classList.add('show');
   });
-  video.addEventListener('playing', () => {
+  onVideo('playing', () => {
     document.body.classList.add('playing');
     tapToPlay.classList.remove('show');
   });
@@ -404,7 +415,7 @@
     }
     updateMuteIcon();
   });
-  video.addEventListener('volumechange', updateMuteIcon);
+  onVideo('volumechange', updateMuteIcon);
   updateMuteIcon();
 
   // ---------------------------------------------------------
@@ -461,12 +472,15 @@
   const boostRange = document.getElementById('boostRange');
   const boostVal = document.getElementById('boostVal');
   let audioCtx = null, gainNode = null;
+  let boostAllowed = true;   // false while playing a video streamed straight from X
+  const boostBox = document.getElementById('boost');
   let boost = 2;
   try { const b = parseFloat(localStorage.getItem('boost')); if (!isNaN(b)) boost = b; } catch (e) {}
   boostRange.value = Math.round(boost * 100);
   boostVal.textContent = boostRange.value + '%';
 
   function setupAudio() {
+    if (!boostAllowed) return;
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     if (!audioCtx) {
@@ -506,7 +520,7 @@
   // touching the slider counts as a tap, so start the audio engine there too
   boostRange.addEventListener('touchstart', setupAudio, { passive: true });
   boostRange.addEventListener('pointerdown', setupAudio);
-  video.addEventListener('volumechange', applyBoost);
+  onVideo('volumechange', applyBoost);
 
   // iPhone pauses the audio engine when you leave the page; the next tap resumes it
   document.addEventListener('touchend', () => {
@@ -551,7 +565,7 @@
   }
 
   // When leaving Apple's player, iPhone sometimes pauses the video: just keep it going
-  video.addEventListener('webkitendfullscreen', () => {
+  onVideo('webkitendfullscreen', () => {
     setTimeout(() => { if (video.paused) tryAutoplay(); }, 300);
   });
 
@@ -575,14 +589,15 @@
   fileInput.addEventListener('change', () => {
     const file = fileInput.files[0];
     if (!file) return;
-    if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
+    setBoostAllowed(true);
+    if (currentObjectUrl && currentObjectUrl.startsWith('blob:')) URL.revokeObjectURL(currentObjectUrl);
     currentObjectUrl = URL.createObjectURL(file);   // plays straight from the phone, no upload
     loadSource(currentObjectUrl);
     fileInput.value = '';
   });
 
   // If VIDEO_URL is missing (404), quietly fall back to the file picker
-  video.addEventListener('error', () => {
+  onVideo('error', () => {
     if (!currentObjectUrl) {
       empty.style.display = 'flex';
       tapToPlay.classList.remove('show');
@@ -680,7 +695,7 @@
   }
 
   async function fetchJson(url) {
-    const r = await fetch(url, { headers: { 'Accept': 'application/json' } });
+    const r = await fetch(url, { headers: { 'Accept': 'application/json' }, referrerPolicy: 'no-referrer' });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     return r.json();
   }
@@ -769,7 +784,7 @@
   // Download a media file into memory (needs the CDN to allow it; twimg does)
   async function getBlob(it) {
     if (it.blob) return it.blob;
-    const r = await fetch(it.url);
+    const r = await fetch(it.url, { referrerPolicy: 'no-referrer' });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     it.blob = await r.blob();
     return it.blob;
@@ -816,7 +831,7 @@
       btn.disabled = false;
       btn.textContent = label;
       msg('Direct save didn\'t work, opening the file instead. Use Share → Save there.', true);
-      for (const it of items) window.open(it.url, '_blank');
+      for (const it of items) openNoReferrer(it.url);
     }
   }
 
@@ -840,18 +855,61 @@
     }
   }
 
+  // Open a link in a new tab without sending a Referer
+  function openNoReferrer(url) {
+    const a = document.createElement('a');
+    a.href = url; a.target = '_blank'; a.rel = 'noreferrer noopener';
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+
+  function setBoostAllowed(on) {
+    boostAllowed = on;
+    boostRange.disabled = !on;
+    boostBox.style.opacity = on ? '' : '.45';
+    boostVal.textContent = on ? boostRange.value + '%' : 'n/a';
+  }
+
+  // Once a <video> is connected to the boost engine it can't be disconnected,
+  // and sound from another site would come out silent. So for direct streams
+  // we put a brand-new <video> in its place (same settings, same listeners).
+  function swapVideoElement() {
+    const old = video;
+    const fresh = document.createElement('video');
+    for (const attr of ['autoplay', 'muted', 'playsinline', 'webkit-playsinline', 'loop']) fresh.setAttribute(attr, '');
+    fresh.preload = 'auto';
+    fresh.id = 'video';
+    old.pause(); old.removeAttribute('src'); old.load();
+    old.replaceWith(fresh);
+    video = fresh;
+    for (const [type, fn, opts] of videoListeners) fresh.addEventListener(type, fn, opts);
+    if (audioCtx) { try { audioCtx.close(); } catch (e) {} }
+    audioCtx = null; gainNode = null;
+  }
+
+  function playDirect(url) {
+    setBoostAllowed(false);
+    if (audioCtx) swapVideoElement();
+    if (currentObjectUrl && currentObjectUrl.startsWith('blob:')) URL.revokeObjectURL(currentObjectUrl);
+    currentObjectUrl = url;           // marks "something is loaded" for the error handler
+    loadSource(url);
+  }
+
   // Play the X video in our player (downloaded first, so rotate + boost work)
   async function playHere(it, btn) {
     const label = btn.textContent;
     btn.disabled = true; btn.textContent = 'Loading…';
     try {
       const blob = await getBlob(it);
-      if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
+      setBoostAllowed(true);
+      if (currentObjectUrl && currentObjectUrl.startsWith('blob:')) URL.revokeObjectURL(currentObjectUrl);
       currentObjectUrl = URL.createObjectURL(blob);
       loadSource(currentObjectUrl);
       closeSheet();
     } catch (e) {
-      msg('Couldn\'t load the video to play here (' + e.message + ')', true);
+      // X wouldn't hand the file to the page: stream it straight from X instead.
+      // Playing works, but the browser won't let us boost sound from another site.
+      playDirect(it.url);
+      closeSheet();
     }
     btn.disabled = false; btn.textContent = label;
   }
