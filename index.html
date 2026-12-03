@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#000000">
-<title>Rotate Player v10</title>
+<title>Rotate Player v11</title>
 <style>
   /* =========================================================
      BASE
@@ -290,7 +290,7 @@
   <p class="xnote">Works with public posts. Images are saved at their original resolution, videos at the best quality X has. On iPhone, tap Save, then "Save to Photos".</p>
 </div>
 
-<div class="ver">v10</div>
+<div class="ver">v11</div>
 
 <script>
   // =========================================================
@@ -775,7 +775,10 @@
     return it.blob;
   }
 
+  // Share sheet only on phones/tablets. On a computer (e.g. Windows Chrome/Edge,
+  // which also have a share menu) we just download to the Downloads folder.
   const canShareFiles = () => {
+    if (!window.matchMedia('(pointer: coarse)').matches) return false;
     try {
       return !!(navigator.canShare && navigator.share &&
         navigator.canShare({ files: [new File(['x'], 'x.jpg', { type: 'image/jpeg' })] }));
