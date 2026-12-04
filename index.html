@@ -9,7 +9,7 @@
 <!-- Don't tell other sites where requests come from: X's video server (video.twimg.com)
      answers "Access denied" when a request says it came from another website. -->
 <meta name="referrer" content="no-referrer">
-<title>Rotate Player v13</title>
+<title>Rotate Player v14</title>
 <style>
   /* =========================================================
      BASE
@@ -23,68 +23,105 @@
     overflow: hidden;              /* no scrolling: it should feel like a full-screen app */
   }
 
-  /*
-    --app-w / --app-h are set by JavaScript to the REAL visible screen size
-    (window.innerWidth / innerHeight). On iPhone, 100vh is taller than the visible
-    area while Safari's toolbar is showing, which would push the video off-screen.
-    The 100vw / 100vh / 100dvh values are only fallbacks.
-  */
-  :root { --app-w: 100vw; --app-h: 100vh; --app-h: 100dvh; }
-
   /* =========================================================
-     DESKTOP / DEFAULT: centered, max-width, normal orientation
+     STAGE + VIDEO
+     The video's position, size, rotation and fit are set by JavaScript
+     (see layout()), so every rotation (0/90/180/270) and fit mode uses
+     the same simple rule:
+       - 0° / 180°  : the video box is as big as the screen
+       - 90° / 270° : the box is screen-HEIGHT wide and screen-WIDTH tall
+       - the box is centered and turned with transform: rotate(...)
+     CSS transforms only change how frames are drawn: no re-encoding,
+     no quality loss.
      ========================================================= */
-  .stage {
-    position: fixed; inset: 0;
-    display: flex; align-items: center; justify-content: center;
-    background: #000;
-  }
+  .stage { position: fixed; inset: 0; background: #000; overflow: hidden; }
   video {
-    display: block;
-    width: 100%;
-    max-width: 1100px;
-    max-height: 100%;
-    object-fit: contain;           /* desktop: show the whole frame */
-    background: #000;
+    position: fixed; display: block;
+    left: 0; top: 0; width: 100vw; height: 100vh;
+    object-fit: contain; background: #000;
+    transform-origin: center center;
   }
-
-  /* =========================================================
-     MOBILE, LANDSCAPE (phone turned sideways): just fill the screen
-     ========================================================= */
-  @media (pointer: coarse) and (orientation: landscape) {
-    video { max-width: none; width: var(--app-w); height: var(--app-h); object-fit: cover; }
+  /* Smart Stretch draws on this canvas, on top of the video */
+  #smartCanvas {
+    position: fixed; inset: 0; width: 100%; height: 100%;
+    display: none; pointer-events: none; background: #000;
   }
+  #smartCanvas.on { display: block; }
 
-  /* =========================================================
-     MOBILE, PORTRAIT + HORIZONTAL VIDEO  →  ROTATE 90°
-     The .rotate class is added by JS only when the video itself is landscape.
-
-     How it works:
-     1. Make the video as WIDE as the screen is TALL and as TALL as the screen is
-        WIDE (width: 100vh, height: 100vw). It's a landscape box sized for a
-        screen turned on its side.
-     2. Put its top-left corner at the screen's top-RIGHT corner (left: 100vw).
-     3. rotate(90deg) around that top-left corner (transform-origin: top left).
-        Rotating clockwise swings the box down and to the left, so it lands
-        exactly on the screen: x from 0 to 100vw, y from 0 to 100vh.
-     No translate or negative margin needed: left: 100vw does that job.
-
-     Quality: CSS transforms only change how the existing frames are drawn.
-     The file is never re-encoded, so it keeps its full resolution.
-     ========================================================= */
-  @media (pointer: coarse) and (orientation: portrait) {
-    .stage.rotate video {
-      position: fixed;
-      top: 0;
-      left: var(--app-w);                 /* = 100vw  (start at the right edge)   */
-      width: var(--app-h);                /* = 100vh  (long side of the screen)   */
-      height: var(--app-w);               /* = 100vw  (short side of the screen)  */
-      max-width: none; max-height: none;
-      transform-origin: top left;
-      transform: rotate(90deg);
-      object-fit: cover;                  /* fill completely, no black bars       */
-    }
+  /* Side buttons, stacked up from the bottom-right corner */
+  .mute-btn.side-2 { bottom: calc(136px + env(safe-area-inset-bottom)); }
+  .mute-btn.side-3 { bottom: calc(196px + env(safe-area-inset-bottom)); }
+  .mute-btn.side-4 { bottom: calc(256px + env(safe-area-inset-bottom)); }
+  .qbadge {
+    position: absolute; top: -4px; right: -4px; min-width: 20px; height: 20px; padding: 0 5px;
+    border-radius: 10px; background: #2b5cff; color: #fff; font-size: 11px; font-weight: 700;
+    display: none; align-items: center; justify-content: center;
   }
+  .qbadge.show { display: flex; }
+
+  /* Clean view: hide every button, tap anywhere to bring them back */
+  body.clean .pick, body.clean .xbtn, body.clean .mix, body.clean .mute-btn,
+  body.clean .boost, body.clean .ver { display: none !important; }
+  body.clean { cursor: none; }
+  .clean-catcher { position: fixed; inset: 0; z-index: 15; display: none; }
+  body.clean .clean-catcher { display: block; }
+
+  /* Small message at the top */
+  .toast {
+    position: fixed; z-index: 40; left: 50%; top: calc(70px + env(safe-area-inset-top));
+    transform: translateX(-50%) translateY(-10px);
+    max-width: calc(100vw - 32px); padding: 10px 16px; border-radius: 14px;
+    background: rgba(20,20,22,.92); color: #fff; font-size: 14px; text-align: center;
+    opacity: 0; pointer-events: none; transition: opacity .25s, transform .25s;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  /* Segmented choice buttons (View sheet) */
+  .vlabel { font-size: 12px; color: #888; text-transform: uppercase; letter-spacing: .06em; margin: 16px 2px 8px; }
+  .vlabel:first-of-type { margin-top: 4px; }
+  .seg { display: flex; gap: 4px; background: #0d0d0f; padding: 4px; border-radius: 12px; }
+  .seg button {
+    flex: 1; height: 42px; border: none; border-radius: 9px; background: none;
+    color: #aaa; font-size: 14px; font-weight: 600;
+  }
+  .seg button.on { background: #2b5cff; color: #fff; }
+  .smart-card {
+    margin-top: 10px; padding: 14px; border-radius: 14px; background: #0d0d0f;
+    border: 1px solid #23232a; display: flex; gap: 12px; align-items: center;
+  }
+  .smart-card.on { border-color: #8b5cf6; background: #17122a; }
+  .smart-card .txt { flex: 1; }
+  .smart-card b { font-size: 15px; }
+  .smart-card p { font-size: 12px; color: #999; margin-top: 4px; line-height: 1.45; }
+  .ea {
+    display: inline-block; margin-left: 6px; padding: 2px 7px; border-radius: 6px; vertical-align: 2px;
+    background: linear-gradient(90deg, #8b5cf6, #ec4899); font-size: 10px; font-weight: 700; letter-spacing: .04em;
+  }
+  .switch { width: 50px; height: 30px; border-radius: 15px; background: #333; position: relative; flex-shrink: 0; border: none; }
+  .switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; transition: left .2s; }
+  .switch.on { background: #8b5cf6; }
+  .switch.on::after { left: 23px; }
+  .wide-btn { width: 100%; margin-top: 16px; }
+
+  /* Queue sheet */
+  .qctl { display: flex; gap: 8px; margin-bottom: 12px; }
+  .qctl .sbtn { flex: 1; }
+  .qlist { list-style: none; }
+  .qlist li {
+    display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 6px 6px 6px 12px;
+    border-radius: 12px; margin-bottom: 4px; background: #0d0d0f;
+  }
+  .qlist li.cur { background: #1a2240; }
+  .qlist .qn { width: 22px; font-size: 13px; color: #777; text-align: right; flex-shrink: 0; }
+  .qlist li.cur .qn { color: #8aa4ff; }
+  .qlist .qname { flex: 1; min-width: 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 8px 0; }
+  .qlist .qb { width: 36px; height: 36px; border: none; border-radius: 10px; background: #1d1d22; color: #bbb; font-size: 15px; flex-shrink: 0; }
+  .qlist .qb:disabled { opacity: .3; }
+  .qempty { font-size: 14px; color: #666; padding: 8px 2px; }
+  .qadd { display: flex; gap: 8px; margin-top: 12px; }
+  .qadd > * { flex: 1; }
+  label.sbtn { display: flex; align-items: center; justify-content: center; }
+  label.sbtn input { display: none; }
 
   /* =========================================================
      UI: tap-to-play, mute toggle, file picker
@@ -263,25 +300,38 @@
     - autoplay      : ask the browser to start on its own
     - muted         : iOS ONLY autoplays muted video (attribute must be in the HTML)
     - playsinline   : play inside the page; without it iPhone forces its own fullscreen player
-    - loop          : repeat forever
+    - loop          : repeat forever (turned off automatically when the queue has 2+ videos,
+                      then the whole queue repeats instead)
     - preload=auto  : start buffering immediately
   -->
   <video id="video" autoplay muted playsinline webkit-playsinline loop preload="auto"></video>
+  <canvas id="smartCanvas"></canvas>
 </div>
 
-<div class="empty" id="empty">Tap "Choose video" to pick an MP4</div>
+<div class="empty" id="empty">Tap "Choose video" to pick one or more videos</div>
 
 <button class="tap-to-play" id="tapToPlay">
   <svg width="20" height="20" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
   Tap to Play
 </button>
 
+<!-- right side, from the bottom up -->
 <button class="mute-btn" id="muteBtn" aria-label="Unmute"></button>
 <button class="mute-btn full-btn" id="fullBtn" aria-label="Fullscreen"></button>
+<button class="mute-btn side-2" id="viewBtn" aria-label="View: rotation, fit, Smart Stretch">
+  <svg viewBox="0 0 24 24"><path d="M12 4V1L8 5l4 4V6a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z"/><path d="M10 9.5v5l4-2.5z"/></svg>
+</button>
+<button class="mute-btn side-3" id="queueBtn" aria-label="Queue">
+  <svg viewBox="0 0 24 24"><path d="M3 6h13v2H3zm0 5h13v2H3zm0 5h9v2H3zm13 0v-5l5 3.5z"/></svg>
+  <span class="qbadge" id="qBadge"></span>
+</button>
+<button class="mute-btn side-4" id="cleanBtn" aria-label="Clean view (hide buttons)">
+  <svg viewBox="0 0 24 24"><path d="M12 5c-5 0-9.3 3.1-11 7.5C2.7 16.9 7 20 12 20s9.3-3.1 11-7.5C21.3 8.1 17 5 12 5zm0 12.5a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-8a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/></svg>
+</button>
 
 <label class="pick">
   Choose video
-  <input type="file" id="fileInput" accept="video/mp4,video/*">
+  <input type="file" id="fileInput" accept="video/mp4,video/*" multiple>
 </label>
 
 <button class="mix" id="mixBtn"><span class="dot"></span><span id="mixLabel">Mix</span></button>
@@ -290,6 +340,55 @@
   <svg width="16" height="16" viewBox="0 0 24 24" fill="#fff"><path d="M3 9v6h4l5 5V4L7 9zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z"/></svg>
   <input type="range" id="boostRange" min="0" max="400" step="10" value="200" aria-label="Video volume">
   <span id="boostVal">200%</span>
+</div>
+
+<!-- View sheet: rotation, fit, Smart Stretch, clean view -->
+<div class="sheet" id="vSheet" role="dialog" aria-label="View">
+  <div class="sheet-head">
+    <h2>View</h2>
+    <button class="close" data-close aria-label="Close">✕</button>
+  </div>
+  <div class="vlabel">Rotation</div>
+  <div class="seg" id="rotSeg">
+    <button data-v="auto">Auto</button>
+    <button data-v="0">0°</button>
+    <button data-v="90">90°</button>
+    <button data-v="180">180°</button>
+    <button data-v="270">270°</button>
+  </div>
+  <div class="vlabel">Fit</div>
+  <div class="seg" id="fitSeg">
+    <button data-v="auto">Auto</button>
+    <button data-v="fill">Fill</button>
+    <button data-v="fit">Whole video</button>
+  </div>
+  <div class="smart-card" id="smartCard">
+    <div class="txt">
+      <b>✨ Smart Stretch</b><span class="ea">EARLY ACCESS</span>
+      <p>Fills the screen without black bars or cropping. Keeps the middle natural and stretches mostly the edges. Runs on your phone: instant, free, no upload.</p>
+    </div>
+    <button class="switch" id="smartSwitch" aria-label="Smart Stretch"></button>
+  </div>
+  <button class="sbtn wide-btn" id="cleanBtn2">👁 Clean view (hide all buttons)</button>
+</div>
+
+<!-- Queue sheet -->
+<div class="sheet" id="qSheet" role="dialog" aria-label="Queue">
+  <div class="sheet-head">
+    <h2 id="qTitle">Queue</h2>
+    <button class="close" data-close aria-label="Close">✕</button>
+  </div>
+  <div class="qctl">
+    <button class="sbtn" id="qPrev">⏮ Previous</button>
+    <button class="sbtn" id="qNext">Next ⏭</button>
+  </div>
+  <ul class="qlist" id="qList"></ul>
+  <p class="qempty" id="qEmpty">No videos yet.</p>
+  <div class="qadd">
+    <label class="sbtn primary">+ Add videos<input type="file" id="qAddInput" accept="video/mp4,video/*" multiple></label>
+    <button class="sbtn" id="qClear">Clear</button>
+  </div>
+  <p class="xnote">Videos play one after another, and the whole queue repeats forever. With 1 video, it loops.</p>
 </div>
 
 <button class="xbtn" id="xBtn" aria-label="Download from X">𝕏</button>
@@ -322,7 +421,9 @@
   </div>
 </div>
 
-<div class="ver">v13</div>
+<div class="clean-catcher" id="cleanCatcher"></div>
+<div class="toast" id="toast"></div>
+<div class="ver">v14</div>
 
 <script>
   // =========================================================
@@ -331,24 +432,40 @@
   // and it plays automatically on load. Leave '' to only use the file picker.
   // =========================================================
   const VIDEO_URL = 'video.mp4';
+  const VERSION = 'v14';
 
-  let video       = document.getElementById('video');
+  let video = document.getElementById('video');
 
   // All video event listeners go through onVideo(), so they can be moved onto a
   // fresh <video> element if we ever have to swap it (see swapVideoElement).
+  // Events from an old, replaced element are ignored.
   const videoListeners = [];
   function onVideo(type, fn, opts) {
-    videoListeners.push([type, fn, opts]);
-    video.addEventListener(type, fn, opts);
+    const wrapped = e => { if (e.target === video) fn(e); };
+    videoListeners.push([type, wrapped, opts]);
+    video.addEventListener(type, wrapped, opts);
   }
   const stage     = document.getElementById('stage');
   const tapToPlay = document.getElementById('tapToPlay');
   const muteBtn   = document.getElementById('muteBtn');
   const fileInput = document.getElementById('fileInput');
   const empty     = document.getElementById('empty');
+  const toastEl   = document.getElementById('toast');
+  const isTouch   = () => window.matchMedia('(pointer: coarse)').matches;
 
   const ICON_MUTED = '<svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9zm13.1.1 1.4-1.4 2 2 2-2 1.4 1.4-2 2 2 2-1.4 1.4-2-2-2 2-1.4-1.4 2-2z"/></svg>';
   const ICON_SOUND = '<svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>';
+
+  function load(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } }
+  function save(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+
+  let toastTimer = 0;
+  function toast(text, ms) {
+    toastEl.textContent = text;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), ms || 2600);
+  }
 
   // ---------------------------------------------------------
   // 1. FORCE MUTE (in JS too, Safari checks the property, not just the attribute)
@@ -362,46 +479,220 @@
   }
   forceMute();
 
-  // ---------------------------------------------------------
-  // 2. REAL SCREEN SIZE → CSS variables (fixes iPhone's 100vh toolbar problem)
-  // ---------------------------------------------------------
-  function setScreenSize() {
-    document.documentElement.style.setProperty('--app-w', window.innerWidth + 'px');
-    document.documentElement.style.setProperty('--app-h', window.innerHeight + 'px');
-  }
-  setScreenSize();
-  window.addEventListener('resize', setScreenSize);
-  window.addEventListener('orientationchange', () => setTimeout(setScreenSize, 300));
-  if (window.visualViewport) visualViewport.addEventListener('resize', setScreenSize);
+  // =========================================================
+  // 2. LAYOUT: ROTATION (0/90/180/270) + FIT
+  //   rotation: 'auto' = turn horizontal videos 90° when a phone is held upright,
+  //             otherwise 0°. Or a fixed 0/90/180/270 (360° = 0°).
+  //   fit:      'fill' = no black bars (edges trimmed), 'fit' = whole video,
+  //             'auto' = fill on phones if little gets trimmed, whole video on computers.
+  //   smart:    Smart Stretch on/off (draws on a canvas, see section 3).
+  // =========================================================
+  let rotSetting = load('rot', 'auto');
+  let fitSetting = load('fit', 'auto');
+  let smartOn = load('smart', 'false') === 'true';
+  let smartBlocked = false;            // true when the current video can't be used by Smart Stretch
 
-  // ---------------------------------------------------------
-  // 3. ROTATE only if the video itself is horizontal
-  //    (the CSS media query then decides: portrait phone → rotate)
-  // ---------------------------------------------------------
-  onVideo('loadedmetadata', () => {
+  function currentAngle() {
+    if (rotSetting !== 'auto') return +rotSetting;
+    const W = window.innerWidth, H = window.innerHeight;
     const horizontal = video.videoWidth > video.videoHeight;
-    stage.classList.toggle('rotate', horizontal);
-    empty.style.display = 'none';
-  });
+    return (isTouch() && H > W && horizontal) ? 90 : 0;
+  }
 
-  // ---------------------------------------------------------
-  // 4. AUTOPLAY with Promise handling + "Tap to Play" fallback
-  //    Low Power Mode (and some settings) reject play() with NotAllowedError
-  //    even for muted video. A real tap always works, so we show the button.
-  // ---------------------------------------------------------
-  function tryAutoplay() {
-    forceMute();
-    const p = video.play();
-    if (p !== undefined) {
-      p.then(() => {
-        tapToPlay.classList.remove('show');
-      }).catch(err => {
-        if (err && err.name === 'AbortError') return;   // source changed mid-load, not a real failure
-        console.warn('Autoplay blocked:', err && err.name);
-        tapToPlay.classList.add('show');
-      });
+  function currentFit(boxW, boxH) {
+    if (fitSetting === 'fill') return 'cover';
+    if (fitSetting === 'fit') return 'contain';
+    // auto
+    if (!isTouch() || !video.videoWidth) return 'contain';
+    const va = video.videoWidth / video.videoHeight, ba = boxW / boxH;
+    return Math.max(va / ba, ba / va) <= 1.35 ? 'cover' : 'contain';
+  }
+
+  const smartActive = () => smartOn && !smartBlocked && !!video.videoWidth;
+
+  function layout() {
+    const W = window.innerWidth, H = window.innerHeight;
+    const angle = currentAngle();
+    const side = angle % 180 !== 0;
+    const boxW = side ? H : W, boxH = side ? W : H;
+    const st = video.style;
+    st.left = (W - boxW) / 2 + 'px';
+    st.top = (H - boxH) / 2 + 'px';
+    st.width = boxW + 'px';
+    st.height = boxH + 'px';
+    st.transform = angle ? 'rotate(' + angle + 'deg)' : 'none';
+    st.objectFit = currentFit(boxW, boxH);
+    smartCanvas.classList.toggle('on', smartActive());
+    if (smartActive()) { sizeCanvas(); startSmart(); drawSmart(true); }
+  }
+  window.addEventListener('resize', layout);
+  window.addEventListener('orientationchange', () => setTimeout(layout, 300));
+  if (window.visualViewport) visualViewport.addEventListener('resize', layout);
+  onVideo('loadedmetadata', () => { empty.style.display = 'none'; layout(); });
+
+  // =========================================================
+  // 3. SMART STRETCH (Early access)
+  //   Not generative AI (that needs big servers, which is why those sites are slow
+  //   and paid). This is a real-time image warp on the phone's graphics chip (WebGL):
+  //   - fills the whole screen: no black bars, nothing important cut off
+  //   - the middle keeps (almost) its real shape, the edges take most of the stretch
+  //   - if a video is VERY different in shape, it first zooms in a little (max 1.5x
+  //     stretch left), so faces in the middle never look squashed
+  //   Every frame is taken straight from the video: no re-encoding, no upload.
+  // =========================================================
+  const smartCanvas = document.getElementById('smartCanvas');
+  let gl = null, glProg = null, glTex = null, glU = {};
+  let smartRaf = 0, lastFrameTime = -1;
+
+  const VERT = 'attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }';
+  const FRAG = [
+    '#ifdef GL_FRAGMENT_PRECISION_HIGH',
+    'precision highp float;',
+    '#else',
+    'precision mediump float;',
+    '#endif',
+    'uniform sampler2D tex;',
+    'uniform vec2 screen;      // canvas size in pixels',
+    'uniform float angle;      // 0, 90, 180, 270',
+    'uniform float vAspect;    // video width / height',
+    'const float K = 0.85;     // how much the middle keeps its shape (0..1)',
+    'const float MAXS = 1.5;   // most stretch allowed before zooming in instead',
+    'float warp(float t, float s2) {',
+    '  float a = 1.0 + (s2 - 1.0) * K;   // slope in the middle (close to undistorted)',
+    '  float b = 1.0 - a;                // edges take the rest; t=±1 maps to ±1',
+    '  return t * (a + b * t * t);',
+    '}',
+    'void main() {',
+    '  vec2 uv = vec2(gl_FragCoord.x / screen.x, 1.0 - gl_FragCoord.y / screen.y);',
+    '  vec2 P = (uv - 0.5) * screen;',
+    '  vec2 C; vec2 cs;',
+    '  if (angle < 45.0)       { C = P;               cs = screen; }',
+    '  else if (angle < 135.0) { C = vec2(P.y, -P.x); cs = screen.yx; }',
+    '  else if (angle < 225.0) { C = -P;              cs = screen; }',
+    '  else                    { C = vec2(-P.y, P.x); cs = screen.yx; }',
+    '  vec2 q = C / (cs * 0.5);          // -1..1 across the (rotated) picture area',
+    '  float ca = cs.x / cs.y;',
+    '  vec2 sp;',
+    '  if (vAspect >= ca) {              // video is wider: stretch up/down',
+    '    float s = vAspect / ca; float z = max(1.0, s / MAXS); float s2 = s / z;',
+    '    sp = vec2(q.x / z, warp(q.y, s2));',
+    '  } else {                          // video is taller: stretch left/right',
+    '    float s = ca / vAspect; float z = max(1.0, s / MAXS); float s2 = s / z;',
+    '    sp = vec2(warp(q.x, s2), q.y / z);',
+    '  }',
+    '  gl_FragColor = texture2D(tex, sp * 0.5 + 0.5);',
+    '}'
+  ].join('\n');
+
+  function initGL() {
+    if (gl) return true;
+    try {
+      gl = smartCanvas.getContext('webgl', { alpha: false, antialias: false, preserveDrawingBuffer: false })
+        || smartCanvas.getContext('experimental-webgl');
+      if (!gl) return false;
+      const sh = (type, src) => {
+        const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+        return s;
+      };
+      glProg = gl.createProgram();
+      gl.attachShader(glProg, sh(gl.VERTEX_SHADER, VERT));
+      gl.attachShader(glProg, sh(gl.FRAGMENT_SHADER, FRAG));
+      gl.linkProgram(glProg);
+      if (!gl.getProgramParameter(glProg, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(glProg));
+      gl.useProgram(glProg);
+      const buf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+      const loc = gl.getAttribLocation(glProg, 'p');
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+      glTex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, glTex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      for (const n of ['tex', 'screen', 'angle', 'vAspect']) glU[n] = gl.getUniformLocation(glProg, n);
+      return true;
+    } catch (e) {
+      console.warn('Smart Stretch: WebGL failed', e);
+      gl = null;
+      return false;
     }
   }
+
+  function sizeCanvas() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.round(window.innerWidth * dpr), h = Math.round(window.innerHeight * dpr);
+    if (smartCanvas.width !== w || smartCanvas.height !== h) { smartCanvas.width = w; smartCanvas.height = h; }
+  }
+
+  function smartFail(text) {
+    smartBlocked = true;
+    smartCanvas.classList.remove('on');
+    toast(text, 4000);
+    layout();
+  }
+
+  function drawSmart(force) {
+    if (!smartActive() || !gl) return;
+    if (video.readyState < 2) return;
+    try {
+      gl.bindTexture(gl.TEXTURE_2D, glTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+    } catch (e) {
+      // e.g. a video streamed straight from X: the browser won't let us read its pixels
+      smartFail('Smart Stretch can\'t run on this video (streamed from another site). Using normal view.');
+      return;
+    }
+    lastFrameTime = video.currentTime;
+    gl.viewport(0, 0, smartCanvas.width, smartCanvas.height);
+    gl.uniform1i(glU.tex, 0);
+    gl.uniform2f(glU.screen, smartCanvas.width, smartCanvas.height);
+    gl.uniform1f(glU.angle, currentAngle());
+    gl.uniform1f(glU.vAspect, video.videoWidth / video.videoHeight);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
+  function startSmart() {
+    if (smartRaf) return;
+    if (!initGL()) { smartFail('Smart Stretch isn\'t supported in this browser.'); return; }
+    const loop = () => {
+      if (!smartActive()) { smartRaf = 0; return; }
+      if (video.currentTime !== lastFrameTime) drawSmart(true);
+      smartRaf = requestAnimationFrame(loop);
+    };
+    smartRaf = requestAnimationFrame(loop);
+  }
+  onVideo('loadeddata', () => { if (smartActive()) { layout(); drawSmart(true); } });
+  onVideo('seeked', () => drawSmart(true));
+
+  // =========================================================
+  // 4. AUTOPLAY with Promise handling + "Tap to Play" fallback
+  //   Low Power Mode (and some settings) reject play() even for muted video.
+  //   If a video with sound is refused (iPhone rule), it plays muted instead.
+  // =========================================================
+  let switching = false;
+
+  function playWithFallback() {
+    const p = video.play();
+    if (!p || !p.catch) return;
+    p.then(() => tapToPlay.classList.remove('show')).catch(err => {
+      if (err && err.name === 'AbortError') return;     // source changed mid-load, not a real failure
+      if (err && err.name === 'NotSupportedError') return;   // broken/missing file: the error handler deals with it
+      if (!video.getAttribute('src')) return;           // nothing loaded anymore
+      if (!video.muted) {
+        forceMute();
+        video.play().then(() => toast('iPhone needs a tap for sound: tap 🔇'))
+          .catch(e2 => { if (!e2 || e2.name !== 'AbortError') tapToPlay.classList.add('show'); });
+      } else {
+        tapToPlay.classList.add('show');
+      }
+    });
+  }
+  const tryAutoplay = playWithFallback;
 
   // Tap to Play: runs inside a real tap, so iOS allows it (even in Low Power Mode)
   tapToPlay.addEventListener('click', () => {
@@ -409,20 +700,20 @@
     video.play().catch(() => tapToPlay.classList.add('show'));
   });
 
-  // Also catch the case where iOS silently pauses the video (e.g. Low Power Mode
-  // after returning to the tab) – offer the button again.
+  // If iOS pauses the video on its own (e.g. Low Power Mode), offer the button again.
+  // Not when a video just ended or we're switching to the next one.
   onVideo('pause', () => {
     document.body.classList.remove('playing');
-    if (!document.hidden && video.src) tapToPlay.classList.add('show');
+    if (!document.hidden && video.getAttribute('src') && !video.ended && !switching) tapToPlay.classList.add('show');
   });
   onVideo('playing', () => {
+    switching = false;
     document.body.classList.add('playing');
     tapToPlay.classList.remove('show');
   });
 
-  // Coming back to the tab: try to resume
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && video.src && video.paused) tryAutoplay();
+    if (!document.hidden && video.getAttribute('src') && video.paused && !video.ended) tryAutoplay();
   });
 
   // ---------------------------------------------------------
@@ -552,9 +843,13 @@
   onVideo('volumechange', applyBoost);
 
   // iPhone pauses the audio engine when you leave the page; the next tap resumes it
-  document.addEventListener('touchend', () => {
+  // It also switches the boost back on after an X stream (any tap counts).
+  function wakeAudio() {
     if (audioCtx && audioCtx.state !== 'running') audioCtx.resume().catch(() => {});
-  }, { passive: true });
+    if (!audioCtx && boostAllowed && !video.muted && video.getAttribute('src')) setupAudio();
+  }
+  document.addEventListener('touchend', wakeAudio, { passive: true });
+  document.addEventListener('click', wakeAudio);
 
   // ---------------------------------------------------------
   // 5b. FULLSCREEN
@@ -598,48 +893,226 @@
     setTimeout(() => { if (video.paused) tryAutoplay(); }, 300);
   });
 
-  document.addEventListener('fullscreenchange', () => { updateFullIcon(); setTimeout(setScreenSize, 100); });
-  document.addEventListener('webkitfullscreenchange', () => { updateFullIcon(); setTimeout(setScreenSize, 100); });
+  document.addEventListener('fullscreenchange', () => { updateFullIcon(); setTimeout(layout, 100); });
+  document.addEventListener('webkitfullscreenchange', () => { updateFullIcon(); setTimeout(layout, 100); });
   updateFullIcon();
 
-  // ---------------------------------------------------------
-  // 6. LOAD A VIDEO: file picker, or VIDEO_URL on page load
-  // ---------------------------------------------------------
-  let currentObjectUrl = null;
+  // =========================================================
+  // 6. QUEUE: several videos, played one after another, repeating forever
+  //   - 1 video  : it loops (video.loop = true)
+  //   - 2+ videos: when one ends, the next starts; after the last, back to the first
+  //   Items: { name, src, direct, own }
+  //     direct = streamed straight from another site (X): no boost / Smart Stretch
+  //     own    = a blob: URL we made, freed again when the item is removed
+  // =========================================================
+  const queue = [];
+  let qi = -1;                       // index of the current video
+  let errorStreak = 0;
 
-  function loadSource(src) {
-    forceMute();                          // every new video starts muted again
-    video.src = src;
+  const qList = document.getElementById('qList');
+  const qEmpty = document.getElementById('qEmpty');
+  const qTitle = document.getElementById('qTitle');
+  const qBadge = document.getElementById('qBadge');
+
+  function makeItem(name, src, extra) { return Object.assign({ name, src, direct: false, own: false }, extra || {}); }
+  function freeItem(it) { if (it.own) { try { URL.revokeObjectURL(it.src); } catch (e) {} } }
+
+  function playItem(i, keepSound) {
+    if (i < 0 || i >= queue.length) return;
+    const it = queue[i];
+    const wantSound = !!keepSound && !video.muted;   // read BEFORE a possible element swap
+    qi = i;
+    switching = true;
+    setTimeout(() => { switching = false; }, 1500);
+    tapToPlay.classList.remove('show');
+
+    if (it.direct) {
+      setBoostAllowed(false);
+      if (audioCtx) swapVideoElement();   // a boosted element would play X videos silently
+    } else {
+      setBoostAllowed(true);
+    }
+    smartBlocked = !!it.direct;           // the browser won't let Smart Stretch read X streams
+    lastFrameTime = -1;
+
+    video.loop = queue.length === 1;
+    video.src = it.src;
     video.load();
-    tryAutoplay();
+    if (wantSound) { video.muted = false; video.volume = 1; } else { forceMute(); }
     updateMuteIcon();
+    applyBoost();
+    playWithFallback();
+    renderQueue();
+    layout();
   }
 
-  fileInput.addEventListener('change', () => {
-    const file = fileInput.files[0];
-    if (!file) return;
-    setBoostAllowed(true);
-    if (currentObjectUrl && currentObjectUrl.startsWith('blob:')) URL.revokeObjectURL(currentObjectUrl);
-    currentObjectUrl = URL.createObjectURL(file);   // plays straight from the phone, no upload
-    loadSource(currentObjectUrl);
-    fileInput.value = '';
+  function next(keepSound) { if (queue.length) playItem((qi + 1) % queue.length, keepSound); }
+  function prev() { if (queue.length) playItem((qi - 1 + queue.length) % queue.length, true); }
+
+  onVideo('ended', () => {            // only fires with 2+ videos (1 video loops)
+    errorStreak = 0;
+    if (queue.length > 1) next(true);
   });
 
-  // If VIDEO_URL is missing (404), quietly fall back to the file picker
   onVideo('error', () => {
-    if (!currentObjectUrl) {
+    if (qi < 0 || !queue[qi]) return;
+    const bad = queue[qi];
+    if (bad.isDefault) {               // the optional video.mp4 isn't there: just drop it
+      removeAt(qi, true);
+      return;
+    }
+    errorStreak++;
+    if (queue.length > 1 && errorStreak < queue.length) {
+      toast('Couldn\'t play "' + bad.name + '", skipping it');
+      next(true);
+    } else {
+      toast('Couldn\'t play "' + bad.name + '"');
+      tapToPlay.classList.remove('show');
+    }
+  });
+  onVideo('playing', () => { errorStreak = 0; });
+
+  function addFiles(files, replace) {
+    const list = Array.from(files || []);
+    if (!list.length) return;
+    if (replace) { queue.forEach(freeItem); queue.length = 0; qi = -1; }
+    const startIndex = queue.length;
+    for (const f of list) queue.push(makeItem(f.name, URL.createObjectURL(f), { own: true }));
+    if (qi < 0 || replace) playItem(startIndex, false);
+    else { video.loop = queue.length === 1; renderQueue(); }
+    if (!replace && qi >= 0) toast('Added ' + list.length + ' video' + (list.length > 1 ? 's' : '') + ' to the queue');
+  }
+
+  function removeAt(i, silent) {
+    const [it] = queue.splice(i, 1);
+    if (!it) return;
+    freeItem(it);
+    if (i === qi) {
+      if (queue.length) { playItem(Math.min(i, queue.length - 1), true); return; }
+      qi = -1;
+      video.pause(); video.removeAttribute('src'); video.load();
+      smartCanvas.classList.remove('on');
       empty.style.display = 'flex';
       tapToPlay.classList.remove('show');
-      video.removeAttribute('src');
+    } else if (i < qi) {
+      qi--;
+    }
+    video.loop = queue.length === 1;
+    renderQueue();
+    if (!silent && !queue.length) toast('Queue is empty');
+  }
+
+  function move(i, dir) {
+    const j = i + dir;
+    if (j < 0 || j >= queue.length) return;
+    [queue[i], queue[j]] = [queue[j], queue[i]];
+    if (qi === i) qi = j; else if (qi === j) qi = i;
+    renderQueue();
+  }
+
+  function renderQueue() {
+    qList.innerHTML = '';
+    queue.forEach((it, i) => {
+      const li = document.createElement('li');
+      if (i === qi) li.className = 'cur';
+      li.innerHTML = '<span class="qn"></span><span class="qname"></span>' +
+        '<button class="qb" data-a="up" aria-label="Move up">▲</button>' +
+        '<button class="qb" data-a="down" aria-label="Move down">▼</button>' +
+        '<button class="qb" data-a="del" aria-label="Remove">✕</button>';
+      li.querySelector('.qn').textContent = i === qi ? '▶' : i + 1;
+      li.querySelector('.qname').textContent = it.name + (it.direct ? '  (stream)' : '');
+      li.querySelector('[data-a=up]').disabled = i === 0;
+      li.querySelector('[data-a=down]').disabled = i === queue.length - 1;
+      li.addEventListener('click', e => {
+        const a = e.target.dataset && e.target.dataset.a;
+        if (a === 'up') move(i, -1);
+        else if (a === 'down') move(i, 1);
+        else if (a === 'del') removeAt(i);
+        else playItem(i, true);
+      });
+      qList.appendChild(li);
+    });
+    qEmpty.style.display = queue.length ? 'none' : 'block';
+    qTitle.textContent = queue.length ? 'Queue · ' + queue.length + ' video' + (queue.length > 1 ? 's' : '') : 'Queue';
+    qBadge.textContent = queue.length > 1 ? (qi + 1) + '/' + queue.length : '';
+    qBadge.classList.toggle('show', queue.length > 1);
+  }
+
+  fileInput.addEventListener('change', () => { addFiles(fileInput.files, true); fileInput.value = ''; });
+  document.getElementById('qAddInput').addEventListener('change', e => { addFiles(e.target.files, false); e.target.value = ''; });
+  document.getElementById('qNext').addEventListener('click', () => next(true));
+  document.getElementById('qPrev').addEventListener('click', prev);
+  document.getElementById('qClear').addEventListener('click', () => { while (queue.length) removeAt(queue.length - 1, true); });
+
+  window.addEventListener('load', () => {
+    if (VIDEO_URL && !queue.length) {
+      queue.push(makeItem(VIDEO_URL.split('/').pop(), VIDEO_URL, { isDefault: true }));
+      playItem(0, false);
     }
   });
 
-  window.addEventListener('load', () => {
-    if (VIDEO_URL) loadSource(VIDEO_URL);
+  // =========================================================
+  // 7. PANELS (View, Queue, X) + CLEAN VIEW
+  // =========================================================
+  const sheetBg = document.getElementById('sheetBg');
+  function openPanel(el) {
+    closePanels();
+    el.classList.add('open'); sheetBg.classList.add('open');
+  }
+  function closePanels() {
+    document.querySelectorAll('.sheet.open').forEach(s => s.classList.remove('open'));
+    sheetBg.classList.remove('open');
+    const xu = document.getElementById('xUrl'); if (xu) xu.blur();
+  }
+  sheetBg.addEventListener('click', closePanels);
+  document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', closePanels));
+  document.getElementById('viewBtn').addEventListener('click', () => { renderView(); openPanel(document.getElementById('vSheet')); });
+  document.getElementById('queueBtn').addEventListener('click', () => { renderQueue(); openPanel(document.getElementById('qSheet')); });
+
+  // View sheet
+  const rotSeg = document.getElementById('rotSeg');
+  const fitSeg = document.getElementById('fitSeg');
+  const smartSwitch = document.getElementById('smartSwitch');
+  const smartCard = document.getElementById('smartCard');
+  function renderView() {
+    rotSeg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === rotSetting));
+    fitSeg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === fitSetting));
+    smartSwitch.classList.toggle('on', smartOn);
+    smartCard.classList.toggle('on', smartOn);
+    fitSeg.style.opacity = smartOn ? '.45' : '';
+  }
+  rotSeg.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    rotSetting = b.dataset.v; save('rot', rotSetting); renderView(); layout();
+  });
+  fitSeg.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    fitSetting = b.dataset.v; save('fit', fitSetting);
+    if (smartOn) { smartOn = false; save('smart', false); }
+    renderView(); layout();
+  });
+  smartSwitch.addEventListener('click', () => {
+    smartOn = !smartOn; save('smart', smartOn);
+    if (smartOn && queue[qi] && queue[qi].direct) {
+      toast('Smart Stretch can\'t run on videos streamed from X. It will work on the next one you download or pick.', 4000);
+    } else if (smartOn) {
+      smartBlocked = false;
+    }
+    renderView(); layout();
   });
 
+  // Clean view: hides every button, without fullscreen. Tap anywhere to undo.
+  function setClean(on) {
+    document.body.classList.toggle('clean', on);
+    if (on) { closePanels(); toast('Tap anywhere to show the buttons again', 2200); }
+  }
+  document.getElementById('cleanBtn').addEventListener('click', () => setClean(true));
+  document.getElementById('cleanBtn2').addEventListener('click', () => setClean(true));
+  document.getElementById('cleanCatcher').addEventListener('click', () => setClean(false));
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.body.classList.contains('clean')) setClean(false); });
+
   // =========================================================
-  // 7. X (TWITTER) DOWNLOADER
+  // 8. X (TWITTER) DOWNLOADER
   //   A website on GitHub Pages can't read x.com directly (browsers block it),
   //   so we ask FxTwitter's free public API for the post's media, with
   //   vxTwitter as a backup. Then:
@@ -651,7 +1124,6 @@
   // =========================================================
   const xBtn = document.getElementById('xBtn');
   const sheet = document.getElementById('sheet');
-  const sheetBg = document.getElementById('sheetBg');
   const xUrl = document.getElementById('xUrl');
   const xGet = document.getElementById('xGet');
   const xMsg = document.getElementById('xMsg');
@@ -659,10 +1131,9 @@
   const xAll = document.getElementById('xAll');
   const xAllBtn = document.getElementById('xAllBtn');
 
-  function openSheet() { sheet.classList.add('open'); sheetBg.classList.add('open'); }
-  function closeSheet() { sheet.classList.remove('open'); sheetBg.classList.remove('open'); xUrl.blur(); }
+  const openSheet = () => openPanel(sheet);
+  const closeSheet = closePanels;
   xBtn.addEventListener('click', openSheet);
-  sheetBg.addEventListener('click', closeSheet);
   document.getElementById('sheetClose').addEventListener('click', closeSheet);
 
   function msg(text, isErr) { xMsg.textContent = text; xMsg.classList.toggle('err', !!isErr); }
@@ -910,7 +1381,6 @@
   // The file starts downloading as soon as the menu opens, so the first two
   // options are ready to tap (iPhone needs a fresh tap for the share menu).
   // ---------------------------------------------------------
-  const isTouch = () => window.matchMedia('(pointer: coarse)').matches;
   const smenuBg = document.getElementById('smenuBg');
   const smenuTitle = document.getElementById('smenuTitle');
   const smenuSub = document.getElementById('smenuSub');
@@ -1010,41 +1480,36 @@
     for (const attr of ['autoplay', 'muted', 'playsinline', 'webkit-playsinline', 'loop']) fresh.setAttribute(attr, '');
     fresh.preload = 'auto';
     fresh.id = 'video';
+    video = fresh;                      // switch first, so events from the old one are ignored
     old.pause(); old.removeAttribute('src'); old.load();
     old.replaceWith(fresh);
-    video = fresh;
     for (const [type, fn, opts] of videoListeners) fresh.addEventListener(type, fn, opts);
     if (audioCtx) { try { audioCtx.close(); } catch (e) {} }
     audioCtx = null; gainNode = null;
   }
 
-  function playDirect(url) {
-    setBoostAllowed(false);
-    if (audioCtx) swapVideoElement();
-    if (currentObjectUrl && currentObjectUrl.startsWith('blob:')) URL.revokeObjectURL(currentObjectUrl);
-    currentObjectUrl = url;           // marks "something is loaded" for the error handler
-    loadSource(url);
-  }
-
-  // Play the X video in our player (downloaded first, so rotate + boost work)
+  // Play an X video in our player: downloaded first if X allows it (then rotate,
+  // boost and Smart Stretch all work), otherwise streamed straight from X.
+  // It's added to the queue right after the current video and starts now.
   async function playHere(it, btn) {
     const label = btn.textContent;
     btn.disabled = true; btn.textContent = 'Loading…';
+    let item;
     try {
       const blob = await getBlob(it);
-      setBoostAllowed(true);
-      if (currentObjectUrl && currentObjectUrl.startsWith('blob:')) URL.revokeObjectURL(currentObjectUrl);
-      currentObjectUrl = URL.createObjectURL(blob);
-      loadSource(currentObjectUrl);
-      closeSheet();
+      item = makeItem(it.name, URL.createObjectURL(blob), { own: true });
     } catch (e) {
-      // X wouldn't hand the file to the page: stream it straight from X instead.
-      // Playing works, but the browser won't let us boost sound from another site.
-      playDirect(it.url);
-      closeSheet();
+      item = makeItem(it.name, it.url, { direct: true });
     }
+    const at = qi < 0 ? queue.length : qi + 1;
+    queue.splice(at, 0, item);
+    playItem(at, true);
+    closePanels();
     btn.disabled = false; btn.textContent = label;
   }
+
+  renderQueue();
+  layout();
 </script>
 </body>
 </html>
