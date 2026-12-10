@@ -9,7 +9,7 @@
 <!-- Don't tell other sites where requests come from: X's video server (video.twimg.com)
      answers "Access denied" when a request says it came from another website. -->
 <meta name="referrer" content="no-referrer">
-<title>Rotate Player v15</title>
+<title>Rotate Player v16</title>
 <style>
   /* =========================================================
      BASE
@@ -61,7 +61,40 @@
 
   /* Clean view: hide every button, tap anywhere to bring them back */
   body.clean .pick, body.clean .xbtn, body.clean .mix, body.clean .mute-btn,
-  body.clean .boost, body.clean .ver { display: none !important; }
+  body.clean .boost, body.clean .ver, body.clean .pbar { display: none !important; }
+
+  /* Progress bar (bottom). With it shown, the volume slider and version label move up. */
+  .pbar {
+    position: fixed; z-index: 6;
+    left: calc(16px + env(safe-area-inset-left));
+    right: calc(76px + env(safe-area-inset-right));       /* leaves room for the mute button */
+    bottom: calc(18px + env(safe-area-inset-bottom));
+    height: 44px; padding: 0 14px; border-radius: 22px;
+    display: flex; align-items: center; gap: 10px;
+    background: rgba(0,0,0,.55); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; color: rgba(255,255,255,.85);
+    touch-action: none; user-select: none; -webkit-user-select: none;
+  }
+  .pbar .ptime { flex-shrink: 0; min-width: 34px; text-align: center; }
+  .ptrack { position: relative; flex: 1; height: 100%; cursor: pointer; }
+  .ptrack::before {                       /* the grey line */
+    content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 4px; margin-top: -2px;
+    border-radius: 2px; background: rgba(255,255,255,.25); transition: height .15s, margin-top .15s;
+  }
+  .pfill {
+    position: absolute; left: 0; top: 50%; height: 4px; margin-top: -2px; width: 0;
+    border-radius: 2px; background: #fff; transition: height .15s, margin-top .15s;
+  }
+  .pthumb {
+    position: absolute; top: 50%; left: 0; width: 14px; height: 14px; margin: -7px 0 0 -7px;
+    border-radius: 50%; background: #fff; box-shadow: 0 1px 6px rgba(0,0,0,.4);
+    transform: scale(.85); transition: transform .15s;
+  }
+  .pbar.drag .ptrack::before, .pbar.drag .pfill { height: 6px; margin-top: -3px; }
+  .pbar.drag .pthumb { transform: scale(1.25); }
+  body.nobar .pbar { display: none; }
+  body:not(.nobar) .boost { bottom: calc(72px + env(safe-area-inset-bottom)); }
+  body:not(.nobar) .ver { bottom: calc(76px + env(safe-area-inset-bottom)); }
   body.clean { cursor: none; }
   .clean-catcher { position: fixed; inset: 0; z-index: 15; display: none; }
   body.clean .clean-catcher { display: block; }
@@ -369,6 +402,11 @@
     </div>
     <button class="switch" id="smartSwitch" aria-label="Smart Stretch"></button>
   </div>
+  <div class="vlabel">Progress bar</div>
+  <div class="seg" id="barSeg">
+    <button data-v="show">Show</button>
+    <button data-v="hide">Hide</button>
+  </div>
   <div class="vlabel">→ arrow key skips</div>
   <div class="seg" id="skipSeg">
     <button data-v="5">5 seconds</button>
@@ -428,7 +466,16 @@
 
 <div class="clean-catcher" id="cleanCatcher"></div>
 <div class="toast" id="toast"></div>
-<div class="ver">v15</div>
+<div class="pbar" id="pbar">
+  <span class="ptime" id="pCur">0:00</span>
+  <div class="ptrack" id="ptrack" role="slider" aria-label="Video position" tabindex="-1">
+    <div class="pfill" id="pfill"></div>
+    <div class="pthumb" id="pthumb"></div>
+  </div>
+  <span class="ptime" id="pDur">0:00</span>
+</div>
+
+<div class="ver">v16</div>
 
 <script>
   // =========================================================
@@ -437,7 +484,7 @@
   // and it plays automatically on load. Leave '' to only use the file picker.
   // =========================================================
   const VIDEO_URL = 'video.mp4';
-  const VERSION = 'v15';
+  const VERSION = 'v16';
 
   let video = document.getElementById('video');
 
@@ -1105,6 +1152,86 @@
     }
     renderView(); layout();
   });
+
+  // ---------------------------------------------------------
+  // Progress bar: shows where you are; drag it and the video follows live.
+  //   While dragging, a new seek only starts when the previous one finished,
+  //   so it never piles up and stays smooth. On iPhone (Safari engine) it uses
+  //   fastSeek while moving (instant, nearest keyframe) and lands exactly on release.
+  // ---------------------------------------------------------
+  const pbar = document.getElementById('pbar'), ptrack = document.getElementById('ptrack');
+  const pfill = document.getElementById('pfill'), pthumb = document.getElementById('pthumb');
+  const pCur = document.getElementById('pCur'), pDur = document.getElementById('pDur');
+  const barSeg = document.getElementById('barSeg');
+  const fmtTime = s => {
+    if (!isFinite(s) || s < 0) s = 0;
+    s = Math.floor(s);
+    const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, sec = String(s % 60).padStart(2, '0');
+    return h ? h + ':' + String(m).padStart(2, '0') + ':' + sec : m + ':' + sec;
+  };
+  let barShown = load('bar', 'show') !== 'hide';
+  let dragging = false, dragT = 0, wasPlaying = false, pendingT = null;
+
+  function paintBar(t) {
+    const d = video.duration;
+    const f = (isFinite(d) && d > 0) ? Math.min(1, Math.max(0, t / d)) : 0;
+    pfill.style.width = (f * 100) + '%';
+    pthumb.style.left = (f * 100) + '%';
+    pCur.textContent = fmtTime(t);
+    pDur.textContent = fmtTime(d);
+  }
+  (function tick() {                       // smooth bar while playing
+    if (barShown && !dragging) paintBar(video.currentTime || 0);
+    requestAnimationFrame(tick);
+  })();
+
+  function seekTo(t, fast) {
+    if (video.seeking) { pendingT = t; return; }        // wait for the current seek
+    pendingT = null;
+    if (fast && video.fastSeek) video.fastSeek(t); else video.currentTime = t;
+  }
+  onVideo('seeked', () => {
+    if (pendingT !== null) { const t = pendingT; pendingT = null; seekTo(t, dragging); }
+  });
+
+  function timeAt(clientX) {
+    const r = ptrack.getBoundingClientRect();
+    const f = Math.min(1, Math.max(0, (clientX - r.left) / r.width));
+    return f * (video.duration || 0);
+  }
+  ptrack.addEventListener('pointerdown', e => {
+    if (!video.getAttribute('src') || !isFinite(video.duration)) return;
+    e.preventDefault();
+    ptrack.setPointerCapture(e.pointerId);
+    dragging = true; pbar.classList.add('drag');
+    wasPlaying = !video.paused;
+    switching = true;                       // our own pause: don't show "Tap to Play"
+    video.pause();
+    dragT = timeAt(e.clientX); paintBar(dragT); seekTo(dragT, true);
+  });
+  ptrack.addEventListener('pointermove', e => {
+    if (!dragging) return;
+    dragT = timeAt(e.clientX); paintBar(dragT); seekTo(dragT, true);
+  });
+  function endDrag() {
+    if (!dragging) return;
+    dragging = false; pbar.classList.remove('drag');
+    pendingT = null;
+    video.currentTime = dragT;              // land exactly where you let go
+    switching = false;
+    if (wasPlaying) playWithFallback();
+  }
+  ptrack.addEventListener('pointerup', endDrag);
+  ptrack.addEventListener('pointercancel', endDrag);
+  ptrack.addEventListener('lostpointercapture', endDrag);
+
+  function setBar(show) {
+    barShown = show; save('bar', show ? 'show' : 'hide');
+    document.body.classList.toggle('nobar', !show);
+    barSeg.querySelectorAll('button').forEach(b => b.classList.toggle('on', (b.dataset.v === 'show') === show));
+  }
+  barSeg.addEventListener('click', e => { const b = e.target.closest('button'); if (b) setBar(b.dataset.v === 'show'); });
+  setBar(barShown);
 
   // Keyboard: → skip ahead (5 or 10 s, set in View), ← back 5 s,
   //           ↑ previous video, ↓ next video (in the queue)
