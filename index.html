@@ -9,7 +9,7 @@
 <!-- Don't tell other sites where requests come from: X's video server (video.twimg.com)
      answers "Access denied" when a request says it came from another website. -->
 <meta name="referrer" content="no-referrer">
-<title>Rotate Player v17</title>
+<title>Rotate Player v18</title>
 <style>
   /* =========================================================
      BASE
@@ -93,6 +93,26 @@
   .pbar.drag .ptrack::before, .pbar.drag .pfill { height: 6px; margin-top: -3px; }
   .pbar.drag .pthumb { transform: scale(1.25); }
   body.nobar .pbar { display: none; }
+  /* checkpoints on the bar */
+  .prange { position: absolute; top: 50%; height: 4px; margin-top: -2px; background: rgba(250,204,21,.45); display: none; }
+  .pmark { position: absolute; top: 50%; width: 3px; height: 16px; margin: -8px 0 0 -1.5px; border-radius: 2px; background: #facc15; display: none; box-shadow: 0 0 0 1px rgba(0,0,0,.4); }
+  /* "looping this video" chip */
+  .loopchip {
+    position: fixed; z-index: 5; left: 50%; transform: translateX(-50%);
+    top: calc(66px + env(safe-area-inset-top));
+    padding: 6px 12px; border-radius: 14px; background: rgba(0,0,0,.6); color: #fff;
+    font-size: 12px; font-weight: 600; display: none;
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  }
+  body.loopone .loopchip { display: block; }
+  body.clean .loopchip { display: none; }
+  .keys { width: 100%; border-collapse: collapse; font-size: 13px; color: #bbb; }
+  .keys td { padding: 6px 4px; border-bottom: 1px solid #222; }
+  .keys td:first-child { width: 64px; }
+  .keys kbd { display: inline-block; min-width: 26px; padding: 2px 7px; border-radius: 6px; background: #26262b; color: #fff; font: 600 12px system-ui, sans-serif; text-align: center; }
+  .dirrow { display: flex; gap: 8px; align-items: center; }
+  .dirrow .dirname { flex: 1; min-width: 0; font-size: 13px; color: #bbb; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dirrow .sbtn { height: 40px; font-size: 14px; }
   /* clean view + "keep visible": bar stays, above the tap-to-exit layer, full width */
   body.clean.cleanbar:not(.nobar) .pbar { display: flex !important; z-index: 16; right: calc(16px + env(safe-area-inset-right)); }
   body:not(.nobar) .boost { bottom: calc(72px + env(safe-area-inset-bottom)); }
@@ -419,6 +439,23 @@
     <button data-v="5">5 seconds</button>
     <button data-v="10">10 seconds</button>
   </div>
+  <div class="vlabel">X downloads folder</div>
+  <div class="dirrow">
+    <span class="dirname" id="dirName">Browser default (Downloads)</span>
+    <button class="sbtn" id="dirPick">Choose folder</button>
+    <button class="sbtn" id="dirReset">Reset</button>
+  </div>
+  <p class="xnote" id="dirNote" style="margin-top:8px"></p>
+  <div class="vlabel">Keyboard shortcuts</div>
+  <table class="keys">
+    <tr><td><kbd>→</kbd></td><td>Skip ahead (5 or 10 s, see above)</td></tr>
+    <tr><td><kbd>←</kbd></td><td>Back 5 s (continues into the previous video)</td></tr>
+    <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>Previous / next video</td></tr>
+    <tr><td><kbd>M</kbd></td><td>Mute / unmute</td></tr>
+    <tr><td><kbd>L</kbd></td><td>Loop the current video (on / off)</td></tr>
+    <tr><td><kbd>C</kbd></td><td>Checkpoint: 1st = return here when the video ends, 2nd = loop between both, 3rd = clear</td></tr>
+    <tr><td><kbd>V</kbd></td><td>Hide / show all buttons</td></tr>
+  </table>
   <button class="sbtn wide-btn" id="cleanBtn2">👁 Clean view (hide all buttons)</button>
 </div>
 
@@ -476,13 +513,17 @@
 <div class="pbar" id="pbar">
   <span class="ptime" id="pCur">0:00</span>
   <div class="ptrack" id="ptrack" role="slider" aria-label="Video position" tabindex="-1">
+    <div class="prange" id="prange"></div>
     <div class="pfill" id="pfill"></div>
+    <div class="pmark" id="pmark1"></div>
+    <div class="pmark" id="pmark2"></div>
     <div class="pthumb" id="pthumb"></div>
   </div>
   <span class="ptime" id="pDur">0:00</span>
 </div>
 
-<div class="ver">v17</div>
+<div class="loopchip">🔁 Looping this video</div>
+<div class="ver">v18</div>
 
 <script>
   // =========================================================
@@ -491,7 +532,7 @@
   // and it plays automatically on load. Leave '' to only use the file picker.
   // =========================================================
   const VIDEO_URL = 'video.mp4';
-  const VERSION = 'v17';
+  const VERSION = 'v18';
 
   let video = document.getElementById('video');
 
@@ -587,6 +628,7 @@
   window.addEventListener('resize', layout);
   window.addEventListener('orientationchange', () => setTimeout(layout, 300));
   if (window.visualViewport) visualViewport.addEventListener('resize', layout);
+  let lastTickT = 0;          // last time seen by the bar loop (checkpoint 2 is only hit by playing through it)
   let startFromEnd = null;    // set by ← across a video boundary: start this many seconds before the end
   onVideo('loadedmetadata', () => {
     empty.style.display = 'none';
@@ -732,6 +774,7 @@
   }
   onVideo('loadeddata', () => { if (smartActive()) { layout(); drawSmart(true); } });
   onVideo('seeked', () => drawSmart(true));
+  onVideo('seeking', () => { lastTickT = video.currentTime; });
 
   // =========================================================
   // 4. AUTOPLAY with Promise handling + "Tap to Play" fallback
@@ -978,7 +1021,15 @@
   const qTitle = document.getElementById('qTitle');
   const qBadge = document.getElementById('qBadge');
 
-  function makeItem(name, src, extra) { return Object.assign({ name, src, direct: false, own: false }, extra || {}); }
+  function makeItem(name, src, extra) { return Object.assign({ name, src, direct: false, own: false, cp: [] }, extra || {}); }
+
+  // L = loop the current video even with a queue. Checkpoints (C) take over looping
+  // themselves, so the browser's own loop is off while a video has any.
+  let loopOne = false;
+  function updateLoop() {
+    const it = queue[qi];
+    video.loop = !(it && it.cp.length) && (queue.length === 1 || loopOne);
+  }
   function freeItem(it) { if (it.own) { try { URL.revokeObjectURL(it.src); } catch (e) {} } }
 
   function playItem(i, keepSound) {
@@ -999,13 +1050,14 @@
     smartBlocked = !!it.direct;           // the browser won't let Smart Stretch read X streams
     lastFrameTime = -1;
 
-    video.loop = queue.length === 1;
     video.src = it.src;
     video.load();
     if (wantSound) { video.muted = false; video.volume = 1; } else { forceMute(); }
     updateMuteIcon();
     applyBoost();
     playWithFallback();
+    updateLoop();
+    lastTickT = 0;
     renderQueue();
     layout();
   }
@@ -1013,10 +1065,15 @@
   function next(keepSound) { if (queue.length) playItem((qi + 1) % queue.length, keepSound); }
   function prev() { if (queue.length) playItem((qi - 1 + queue.length) % queue.length, true); }
 
-  onVideo('ended', () => {            // only fires with 2+ videos (1 video loops)
-    errorStreak = 0;
-    if (queue.length > 1) next(true);
-  });
+  // What happens at the end of a video (also used by → past the end):
+  // checkpoint → back to checkpoint 1, L on → start over, else next in queue / start over.
+  function handleEnd() {
+    const it = queue[qi];
+    if (it && it.cp.length) { video.currentTime = it.cp[0]; playWithFallback(); return 'checkpoint'; }
+    if (loopOne || queue.length < 2) { video.currentTime = 0; playWithFallback(); return 'restart'; }
+    next(true); return 'next';
+  }
+  onVideo('ended', () => { errorStreak = 0; handleEnd(); });
 
   onVideo('error', () => {
     startFromEnd = null;
@@ -1044,7 +1101,7 @@
     const startIndex = queue.length;
     for (const f of list) queue.push(makeItem(f.name, URL.createObjectURL(f), { own: true }));
     if (qi < 0 || replace) playItem(startIndex, false);
-    else { video.loop = queue.length === 1; renderQueue(); }
+    else { updateLoop(); renderQueue(); }
     if (!replace && qi >= 0) toast('Added ' + list.length + ' video' + (list.length > 1 ? 's' : '') + ' to the queue');
   }
 
@@ -1062,7 +1119,7 @@
     } else if (i < qi) {
       qi--;
     }
-    video.loop = queue.length === 1;
+    updateLoop();
     renderQueue();
     if (!silent && !queue.length) toast('Queue is empty');
   }
@@ -1192,8 +1249,23 @@
     pthumb.style.left = (f * 100) + '%';
     pCur.textContent = fmtTime(t);
     pDur.textContent = fmtTime(d);
+    const cp = (queue[qi] && isFinite(d) && d > 0) ? queue[qi].cp : [];
+    const pct = x => (x / d * 100) + '%';
+    pmark1.style.display = cp[0] !== undefined ? 'block' : 'none';
+    pmark2.style.display = cp[1] !== undefined ? 'block' : 'none';
+    prange.style.display = cp.length === 2 ? 'block' : 'none';
+    if (cp[0] !== undefined) pmark1.style.left = pct(cp[0]);
+    if (cp[1] !== undefined) { pmark2.style.left = pct(cp[1]); prange.style.left = pct(cp[0]); prange.style.width = pct(cp[1] - cp[0]); }
   }
-  (function tick() {                       // smooth bar while playing
+  const pmark1 = document.getElementById('pmark1'), pmark2 = document.getElementById('pmark2');
+  const prange = document.getElementById('prange');
+  (function tick() {                       // smooth bar while playing + checkpoint loop
+    const it = queue[qi], t = video.currentTime || 0;
+    // 2 checkpoints: reaching checkpoint 2 while playing jumps back to checkpoint 1
+    if (it && it.cp.length === 2 && !dragging && !video.paused && !video.seeking && lastTickT < it.cp[1] && t >= it.cp[1]) {
+      video.currentTime = it.cp[0];
+    }
+    lastTickT = video.currentTime || 0;
     if (barShown && !dragging) paintBar(video.currentTime || 0);
     requestAnimationFrame(tick);
   })();
@@ -1269,9 +1341,10 @@
   function seekBy(sec) {
     if (!video.getAttribute('src') || !isFinite(video.duration)) return;
     const t = video.currentTime + sec;
-    if (t >= video.duration) {                 // past the end: next video, or start over
-      if (queue.length > 1) { next(true); toast('Next video', 900); return; }
-      video.currentTime = 0;
+    if (t >= video.duration) {                 // past the end: same as the video ending
+      const what = handleEnd();
+      toast(what === 'next' ? 'Next video' : what === 'checkpoint' ? 'Back to checkpoint 1' : 'Start', 900);
+      return;
     } else if (t < 0 && queue.length > 1) {    // before the start: the rest comes off the previous video's end
       startFromEnd = -t;
       prev();
@@ -1283,13 +1356,43 @@
     toast((sec > 0 ? '+' : '−') + Math.abs(sec) + ' s', 700);
   }
 
+  function toggleLoopOne() {
+    loopOne = !loopOne;
+    document.body.classList.toggle('loopone', loopOne);
+    updateLoop();
+    const it = queue[qi];
+    toast('Loop this video: ' + (loopOne ? 'On' : 'Off') + (loopOne && it && it.cp.length ? ' (checkpoints still win)' : ''), 1400);
+  }
+
+  function checkpoint() {
+    const it = queue[qi];
+    if (!it || !isFinite(video.duration)) return;
+    if (it.cp.length === 2) {
+      it.cp = []; toast('Checkpoints cleared', 1200);
+    } else {
+      const t = Math.max(0, Math.min(video.currentTime, video.duration - 0.5));   // not right at the end, or it would bounce forever
+      if (it.cp.length === 1 && Math.abs(t - it.cp[0]) < 0.5) { toast('Too close to checkpoint 1', 1200); return; }
+      it.cp.push(t); it.cp.sort((a, b) => a - b);
+      toast(it.cp.length === 1
+        ? 'Checkpoint 1 at ' + fmtTime(t) + ' · the video returns here when it ends'
+        : 'Looping ' + fmtTime(it.cp[0]) + ' – ' + fmtTime(it.cp[1]) + ' · press C again to clear', 2200);
+    }
+    updateLoop();
+    paintBar(video.currentTime || 0);
+  }
+
   document.addEventListener('keydown', e => {
     if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable]')) return;   // typing a link
     if (e.altKey || e.ctrlKey || e.metaKey) return;
+    const k = e.key.length === 1 ? e.key.toLowerCase() : '';
     if (e.key === 'ArrowRight') seekBy(skipAhead);
     else if (e.key === 'ArrowLeft') seekBy(-5);
     else if (e.key === 'ArrowDown') { if (queue.length > 1) { next(true); toast('Next video  ' + (qi + 1) + '/' + queue.length, 900); } }
     else if (e.key === 'ArrowUp') { if (queue.length > 1) { prev(); toast('Previous video  ' + (qi + 1) + '/' + queue.length, 900); } }
+    else if (k === 'm') { muteBtn.click(); toast(video.muted ? 'Muted' : 'Sound on', 800); }
+    else if (k === 'l') toggleLoopOne();
+    else if (k === 'c') checkpoint();
+    else if (k === 'v') setClean(!document.body.classList.contains('clean'));
     else return;
     e.preventDefault();
   });
@@ -1515,6 +1618,15 @@
       shareOrDownload(btn._files, btn);
       return;
     }
+    // Chosen folder: ask for permission now, while this click still counts as a click
+    let dir = null;
+    if (saveDir && !canShareFiles()) {
+      try {
+        let perm = await saveDir.queryPermission({ mode: 'readwrite' });
+        if (perm !== 'granted') perm = await saveDir.requestPermission({ mode: 'readwrite' });
+        if (perm === 'granted') dir = saveDir;
+      } catch (e) { /* folder gone or not allowed: fall back to a normal download */ }
+    }
     const label = btn.textContent;
     btn.disabled = true;
     try {
@@ -1531,7 +1643,21 @@
         btn.textContent = items.length > 1 ? '⬇ Tap to save ' + items.length : '⬇ Tap to save';
         btn.className = 'sbtn green';
       } else {
-        shareOrDownload(files, btn);          // computer: just download
+        let saved = false;
+        if (dir) {
+          try {
+            for (const f of files) {
+              const fh = await dir.getFileHandle(f.name, { create: true });
+              const w = await fh.createWritable();
+              await w.write(f); await w.close();
+            }
+            saved = true;
+            msg('Saved ' + files.length + ' file' + (files.length > 1 ? 's' : '') + ' to "' + dir.name + '"');
+          } catch (e) {
+            msg('Couldn\'t write to "' + dir.name + '", downloading normally instead.', true);
+          }
+        }
+        if (!saved) shareOrDownload(files, btn);   // computer: normal download
         btn.textContent = label;
         btn._files = null;
       }
@@ -1563,6 +1689,54 @@
       }
     }
   }
+
+  // ---------------------------------------------------------
+  // X DOWNLOADS FOLDER (Settings): Chrome/Edge on a computer can save straight
+  // into a folder you pick. The folder is remembered (IndexedDB); the browser may
+  // ask once per visit to allow access again. Phones decide the folder themselves.
+  // ---------------------------------------------------------
+  const fsSupported = 'showDirectoryPicker' in window;
+  let saveDir = null;
+  const dirName = document.getElementById('dirName'), dirNote = document.getElementById('dirNote');
+  const dirPick = document.getElementById('dirPick'), dirReset = document.getElementById('dirReset');
+
+  function idb() {
+    return new Promise((res, rej) => {
+      const r = indexedDB.open('player', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('kv');
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    });
+  }
+  async function kv(key, value) {          // kv(key) reads, kv(key, value) writes, kv(key, null) deletes
+    const db = await idb();
+    return new Promise((res, rej) => {
+      const write = arguments.length > 1;
+      const tx = db.transaction('kv', write ? 'readwrite' : 'readonly'), st = tx.objectStore('kv');
+      const q = !write ? st.get(key) : value === null ? st.delete(key) : st.put(value, key);
+      tx.oncomplete = () => res(q.result); tx.onerror = () => rej(tx.error);
+    });
+  }
+  function renderDir() {
+    dirName.textContent = saveDir ? '📁 ' + saveDir.name : 'Browser default (Downloads)';
+    dirReset.style.display = saveDir ? '' : 'none';
+    dirPick.style.display = fsSupported ? '' : 'none';
+    dirNote.textContent = fsSupported
+      ? 'Images and videos you save from X go straight into this folder.'
+      : 'This browser decides where downloads go (choosing a folder works in Chrome or Edge on a computer).';
+  }
+  dirPick.addEventListener('click', async () => {
+    try {
+      saveDir = await window.showDirectoryPicker({ id: 'x-downloads', mode: 'readwrite' });
+      renderDir();
+      try { await kv('xdir', saveDir); } catch (e) { toast('Folder set for now, but it couldn\'t be remembered', 2500); }
+    } catch (e) { /* closed the picker */ }
+  });
+  dirReset.addEventListener('click', async () => {
+    saveDir = null; renderDir();
+    try { await kv('xdir', null); } catch (e) {}
+  });
+  if (fsSupported) kv('xdir').then(h => { if (h) { saveDir = h; renderDir(); } }).catch(() => {});
+  renderDir();
 
   // ---------------------------------------------------------
   // SAVE MENU (phones): choose how to save.
