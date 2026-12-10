@@ -9,7 +9,7 @@
 <!-- Don't tell other sites where requests come from: X's video server (video.twimg.com)
      answers "Access denied" when a request says it came from another website. -->
 <meta name="referrer" content="no-referrer">
-<title>Rotate Player v16</title>
+<title>Rotate Player v17</title>
 <style>
   /* =========================================================
      BASE
@@ -93,6 +93,8 @@
   .pbar.drag .ptrack::before, .pbar.drag .pfill { height: 6px; margin-top: -3px; }
   .pbar.drag .pthumb { transform: scale(1.25); }
   body.nobar .pbar { display: none; }
+  /* clean view + "keep visible": bar stays, above the tap-to-exit layer, full width */
+  body.clean.cleanbar:not(.nobar) .pbar { display: flex !important; z-index: 16; right: calc(16px + env(safe-area-inset-right)); }
   body:not(.nobar) .boost { bottom: calc(72px + env(safe-area-inset-bottom)); }
   body:not(.nobar) .ver { bottom: calc(76px + env(safe-area-inset-bottom)); }
   body.clean { cursor: none; }
@@ -351,8 +353,8 @@
 <!-- right side, from the bottom up -->
 <button class="mute-btn" id="muteBtn" aria-label="Unmute"></button>
 <button class="mute-btn full-btn" id="fullBtn" aria-label="Fullscreen"></button>
-<button class="mute-btn side-2" id="viewBtn" aria-label="View: rotation, fit, Smart Stretch">
-  <svg viewBox="0 0 24 24"><path d="M12 4V1L8 5l4 4V6a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z"/><path d="M10 9.5v5l4-2.5z"/></svg>
+<button class="mute-btn side-2" id="viewBtn" aria-label="Settings">
+  <svg viewBox="0 0 24 24"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L14.9 3.3h-4l-.4 2.6a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.4 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5zM12.9 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-.9 0)"/></svg>
 </button>
 <button class="mute-btn side-3" id="queueBtn" aria-label="Queue">
   <svg viewBox="0 0 24 24"><path d="M3 6h13v2H3zm0 5h13v2H3zm0 5h9v2H3zm13 0v-5l5 3.5z"/></svg>
@@ -376,9 +378,9 @@
 </div>
 
 <!-- View sheet: rotation, fit, Smart Stretch, clean view -->
-<div class="sheet" id="vSheet" role="dialog" aria-label="View">
+<div class="sheet" id="vSheet" role="dialog" aria-label="Settings">
   <div class="sheet-head">
-    <h2>View</h2>
+    <h2>Settings</h2>
     <button class="close" data-close aria-label="Close">✕</button>
   </div>
   <div class="vlabel">Rotation</div>
@@ -405,6 +407,11 @@
   <div class="vlabel">Progress bar</div>
   <div class="seg" id="barSeg">
     <button data-v="show">Show</button>
+    <button data-v="hide">Hide</button>
+  </div>
+  <div class="vlabel">Progress bar in clean view</div>
+  <div class="seg" id="cleanBarSeg">
+    <button data-v="keep">Keep visible</button>
     <button data-v="hide">Hide</button>
   </div>
   <div class="vlabel">→ arrow key skips</div>
@@ -475,7 +482,7 @@
   <span class="ptime" id="pDur">0:00</span>
 </div>
 
-<div class="ver">v16</div>
+<div class="ver">v17</div>
 
 <script>
   // =========================================================
@@ -484,7 +491,7 @@
   // and it plays automatically on load. Leave '' to only use the file picker.
   // =========================================================
   const VIDEO_URL = 'video.mp4';
-  const VERSION = 'v16';
+  const VERSION = 'v17';
 
   let video = document.getElementById('video');
 
@@ -580,7 +587,12 @@
   window.addEventListener('resize', layout);
   window.addEventListener('orientationchange', () => setTimeout(layout, 300));
   if (window.visualViewport) visualViewport.addEventListener('resize', layout);
-  onVideo('loadedmetadata', () => { empty.style.display = 'none'; layout(); });
+  let startFromEnd = null;    // set by ← across a video boundary: start this many seconds before the end
+  onVideo('loadedmetadata', () => {
+    empty.style.display = 'none';
+    if (startFromEnd !== null) { video.currentTime = Math.max(0, video.duration - startFromEnd); startFromEnd = null; }
+    layout();
+  });
 
   // =========================================================
   // 3. SMART STRETCH (Early access)
@@ -1007,6 +1019,7 @@
   });
 
   onVideo('error', () => {
+    startFromEnd = null;
     if (qi < 0 || !queue[qi]) return;
     const bad = queue[qi];
     if (bad.isDefault) {               // the optional video.mp4 isn't there: just drop it
@@ -1231,6 +1244,15 @@
     barSeg.querySelectorAll('button').forEach(b => b.classList.toggle('on', (b.dataset.v === 'show') === show));
   }
   barSeg.addEventListener('click', e => { const b = e.target.closest('button'); if (b) setBar(b.dataset.v === 'show'); });
+
+  const cleanBarSeg = document.getElementById('cleanBarSeg');
+  function setCleanBar(keep) {
+    save('cleanbar', keep ? 'keep' : 'hide');
+    document.body.classList.toggle('cleanbar', keep);
+    cleanBarSeg.querySelectorAll('button').forEach(b => b.classList.toggle('on', (b.dataset.v === 'keep') === keep));
+  }
+  cleanBarSeg.addEventListener('click', e => { const b = e.target.closest('button'); if (b) setCleanBar(b.dataset.v === 'keep'); });
+  setCleanBar(load('cleanbar', 'keep') === 'keep');
   setBar(barShown);
 
   // Keyboard: → skip ahead (5 or 10 s, set in View), ← back 5 s,
@@ -1250,6 +1272,11 @@
     if (t >= video.duration) {                 // past the end: next video, or start over
       if (queue.length > 1) { next(true); toast('Next video', 900); return; }
       video.currentTime = 0;
+    } else if (t < 0 && queue.length > 1) {    // before the start: the rest comes off the previous video's end
+      startFromEnd = -t;
+      prev();
+      toast('−' + Math.abs(sec) + ' s · previous video', 900);
+      return;
     } else {
       video.currentTime = Math.max(0, t);
     }
